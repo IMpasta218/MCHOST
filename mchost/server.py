@@ -1,0 +1,806 @@
+"""HTTP + SSE backend server for MCHOST."""
+
+from __future__ import annotations
+
+import hmac
+import http.cookies
+import http.server
+import json
+import mimetypes
+import os
+import queue
+import secrets
+import shutil
+import signal
+import sys
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from .config import BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, ConfigStore, ensure_dirs
+from .downloaders import list_versions
+from .files import (
+    FileError,
+    create_backup,
+    delete_entry,
+    list_directory,
+    make_directory,
+    read_text_file,
+    rename_entry,
+    reset_world_dirs,
+    resolve_backup_file,
+    resolve_safe_path,
+    restore_backup,
+    save_uploaded_stream,
+    wipe_server_dir,
+    write_text_file,
+)
+from .minecraft import MinecraftManager
+from .playit import PlayitManager
+from .properties import read_properties, write_properties, write_raw_properties
+from .scheduler import Scheduler
+from .system import SystemMonitor
+
+SESSION_COOKIE = "mchost_session"
+MAX_JSON_BYTES = 4 * 1024 * 1024
+
+mimetypes.add_type("text/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+mimetypes.add_type("image/svg+xml", ".svg")
+
+
+class EventBus:
+    """Thread-safe Server-Sent Events pub/sub broker."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._subscribers: list[queue.Queue[tuple[str, Any] | None]] = []
+
+    def subscribe(self) -> queue.Queue[tuple[str, Any] | None]:
+        q: queue.Queue[tuple[str, Any] | None] = queue.Queue(maxsize=256)
+        with self._lock:
+            self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: queue.Queue[tuple[str, Any] | None]) -> None:
+        with self._lock:
+            if q in self._subscribers:
+                self._subscribers.remove(q)
+
+    def publish(self, event: str, data: Any) -> None:
+        with self._lock:
+            subs = list(self._subscribers)
+        for q in subs:
+            try:
+                q.put_nowait((event, data))
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait((event, data))
+                except (queue.Empty, queue.Full):
+                    pass
+
+    def close_all(self) -> None:
+        with self._lock:
+            subs = list(self._subscribers)
+            self._subscribers.clear()
+        for q in subs:
+            try:
+                q.put_nowait(None)
+            except queue.Full:
+                pass
+
+
+class PanelContext:
+    def __init__(self) -> None:
+        ensure_dirs()
+        self.started_at = time.time()
+        self.config = ConfigStore()
+        self.bus = EventBus()
+        self.monitor = SystemMonitor(SERVER_DIR)
+        self.mc = MinecraftManager(SERVER_DIR, self.config, self.bus.publish)
+        self.playit = PlayitManager(BIN_DIR, self.bus.publish)
+        self.scheduler = Scheduler(self.config, self.mc, SERVER_DIR, BACKUPS_DIR)
+        self._stats_stop = threading.Event()
+        self._stats_thread = threading.Thread(target=self._stats_loop, daemon=True)
+        self._sync_backups()
+        self.mc.log("[MCHOST] Panel ready. Welcome to GitHub Codespaces Minecraft Hosting.", source="panel")
+
+    def _sync_backups(self) -> None:
+        """Keep backup metadata in sync with files present in backups dir."""
+        existing_meta = {b["id"]: b for b in self.config.get("backups", []) if isinstance(b, dict) and "id" in b}
+        synced: list[dict[str, Any]] = []
+        if BACKUPS_DIR.exists():
+            for fp in sorted(BACKUPS_DIR.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime, reverse=True):
+                bid = fp.name
+                st = fp.stat()
+                if bid in existing_meta:
+                    item = existing_meta[bid]
+                    item["size"] = st.st_size
+                    synced.append(item)
+                else:
+                    synced.append(
+                        {
+                            "id": bid,
+                            "name": bid.removesuffix(".tar.gz"),
+                            "filename": bid,
+                            "size": st.st_size,
+                            "createdAt": int(st.st_mtime * 1000),
+                        }
+                    )
+        self.config.update({"backups": synced})
+
+    def _stats_loop(self) -> None:
+        while not self._stats_stop.wait(2.0):
+            snap = self.monitor.snapshot(self.started_at)
+            snap["server"] = self.mc.get_state()
+            self.bus.publish("stats", snap)
+
+    def start_background(self) -> None:
+        self._stats_thread.start()
+        self.scheduler.start()
+
+    def shutdown(self) -> None:
+        self._stats_stop.set()
+        self.scheduler.stop()
+        self.playit.shutdown()
+        self.mc.shutdown()
+        self.bus.close_all()
+
+
+class PanelHandler(http.server.BaseHTTPRequestHandler):
+    ctx: PanelContext  # Set on subclass in create_server()
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:
+        # Suppress noisy per-request access logs unless debugging
+        if os.environ.get("MCHOST_DEBUG"):
+            super().log_message(format, *args)
+
+    def _security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'",
+        )
+
+    def _send_json(self, payload: Any, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self._security_headers()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_error_json(self, message: str, status: int = 400) -> None:
+        self._send_json({"error": message}, status=status)
+
+    def _read_json(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or "0")
+        if length > MAX_JSON_BYTES:
+            raise FileError("Request body too large", 413)
+        if length == 0:
+            return {}
+        raw = self.rfile.read(length)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FileError("Invalid JSON request body", 400) from exc
+        if not isinstance(data, dict):
+            raise FileError("JSON body must be an object", 400)
+        return data
+
+    def _origin_ok(self) -> bool:
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True
+        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
+        origin_host = urllib.parse.urlparse(origin).netloc.lower()
+        req_host = host.split(",")[0].strip().lower()
+        if not req_host:
+            return True
+        return origin_host == req_host or origin_host.split(":")[0] == req_host.split(":")[0]
+
+    def _is_authenticated(self) -> bool:
+        if not self.ctx.config.auth_enabled():
+            return True
+        raw_cookie = self.headers.get("Cookie", "")
+        jar = http.cookies.SimpleCookie()
+        try:
+            jar.load(raw_cookie)
+        except http.cookies.CookieError:
+            return False
+        morsel = jar.get(SESSION_COOKIE)
+        if not morsel:
+            return False
+        return self.ctx.config.verify_session_token(morsel.value)
+
+    def _require_auth(self) -> bool:
+        if self._is_authenticated():
+            return True
+        self._send_error_json("Authentication required", 401)
+        return False
+
+    def _serve_static(self, path: str) -> None:
+        clean = path.lstrip("/") or "index.html"
+        if clean == "favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
+        try:
+            target = resolve_safe_path(PUBLIC_DIR, clean)
+        except FileError:
+            self._send_error_json("Forbidden", 403)
+            return
+        if target.is_dir():
+            target = target / "index.html"
+        if not target.is_file():
+            # SPA fallback for non-API routes
+            if not clean.startswith("api/"):
+                target = PUBLIC_DIR / "index.html"
+            if not target.is_file():
+                self._send_error_json("Not found", 404)
+                return
+        ctype, _ = mimetypes.guess_type(str(target))
+        data = target.read_bytes()
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", f"{ctype or 'application/octet-stream'}")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _serve_file_download(self, file_path: Path, download_name: str) -> None:
+        st = file_path.stat()
+        safe_name = download_name.replace('"', "").replace("\n", "").replace("\r", "")
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
+        self.send_header("Content-Length", str(st.st_size))
+        self.end_headers()
+        with open(file_path, "rb") as fh:
+            shutil.copyfileobj(fh, self.wfile, length=65536)
+
+    def _handle_sse(self) -> None:
+        if not self._require_auth():
+            return
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+
+        def send_event(event: str, data: Any) -> bool:
+            try:
+                blob = f"event: {event}\ndata: {json.dumps(data)}\n\n".encode("utf-8")
+                self.wfile.write(blob)
+                self.wfile.flush()
+                return True
+            except OSError:
+                return False
+
+        q = self.ctx.bus.subscribe()
+        try:
+            # Initial state snapshot
+            if not send_event("status", self.ctx.mc.get_state()):
+                return
+            if not send_event("tunnel", self.ctx.playit.state()):
+                return
+            for entry in self.ctx.mc.get_logs(250):
+                if not send_event("console", entry):
+                    return
+            snap = self.ctx.monitor.snapshot(self.ctx.started_at)
+            snap["server"] = self.ctx.mc.get_state()
+            if not send_event("stats", snap):
+                return
+
+            while True:
+                try:
+                    msg = q.get(timeout=15)
+                except queue.Empty:
+                    try:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                    except OSError:
+                        break
+                    continue
+                if msg is None:
+                    break
+                ev, payload = msg
+                if not send_event(ev, payload):
+                    break
+        finally:
+            self.ctx.bus.unsubscribe(q)
+
+    def do_GET(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        qs = urllib.parse.parse_qs(parsed.query)
+
+        def qparam(key: str, default: str = "") -> str:
+            vals = qs.get(key)
+            return vals[0] if vals else default
+
+        if path == "/api/health":
+            self._send_json({"ok": True, "version": "1.0.0"})
+            return
+
+        if path == "/api/auth/status":
+            self._send_json(
+                {
+                    "authEnabled": self.ctx.config.auth_enabled(),
+                    "authenticated": self._is_authenticated(),
+                }
+            )
+            return
+
+        if not path.startswith("/api/"):
+            self._serve_static(path)
+            return
+
+        if not self._require_auth():
+            return
+
+        try:
+            if path == "/api/events":
+                self._handle_sse()
+                return
+
+            if path == "/api/overview":
+                snap = self.ctx.monitor.snapshot(self.ctx.started_at)
+                self._send_json(
+                    {
+                        "config": self.ctx.config.public_config(),
+                        "server": self.ctx.mc.get_state(),
+                        "startupCommand": " ".join(self.ctx.mc.build_startup_command()),
+                        "java": self.ctx.monitor.detect_java(),
+                        "codespace": self.ctx.monitor.codespace_info(),
+                        "stats": snap,
+                        "tunnel": self.ctx.playit.state(),
+                    }
+                )
+                return
+
+            if path == "/api/console/logs":
+                limit = min(1000, max(10, int(qparam("limit", "300"))))
+                self._send_json({"logs": self.ctx.mc.get_logs(limit)})
+                return
+
+            if path == "/api/setup/versions":
+                sw = qparam("software", "paper")
+                self._send_json(list_versions(sw))
+                return
+
+            if path == "/api/files":
+                rel = qparam("path", "")
+                self._send_json(list_directory(SERVER_DIR, rel))
+                return
+
+            if path == "/api/files/read":
+                rel = qparam("path", "")
+                self._send_json(read_text_file(SERVER_DIR, rel))
+                return
+
+            if path == "/api/files/download":
+                rel = qparam("path", "")
+                target = resolve_safe_path(SERVER_DIR, rel, must_exist=True)
+                if not target.is_file():
+                    raise FileError("Cannot download a directory", 400)
+                self._serve_file_download(target, target.name)
+                return
+
+            if path == "/api/properties":
+                self._send_json(read_properties(SERVER_DIR))
+                return
+
+            if path == "/api/backups":
+                self.ctx._sync_backups()
+                self._send_json({"backups": self.ctx.config.get("backups", [])})
+                return
+
+            if path == "/api/backups/download":
+                bid = qparam("id", "")
+                bp = resolve_backup_file(BACKUPS_DIR, bid)
+                self._serve_file_download(bp, bp.name)
+                return
+
+            if path == "/api/schedules":
+                self._send_json({"schedules": self.ctx.config.get("schedules", [])})
+                return
+
+            if path == "/api/tunnel":
+                self._send_json(self.ctx.playit.state())
+                return
+
+            self._send_error_json("API endpoint not found", 404)
+        except FileError as exc:
+            self._send_error_json(str(exc), exc.status)
+        except (ValueError, RuntimeError) as exc:
+            self._send_error_json(str(exc), 400)
+        except Exception as exc:
+            self._send_error_json(f"Internal error: {exc}", 500)
+
+    def do_POST(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if not self._origin_ok():
+            self._send_error_json("Cross-origin request blocked", 403)
+            return
+
+        if path == "/api/auth/login":
+            try:
+                body = self._read_json()
+                pw = str(body.get("password", ""))
+                if not self.ctx.config.verify_panel_password(pw):
+                    self._send_error_json("Invalid password", 401)
+                    return
+                token = self.ctx.config.create_session_token()
+                cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+                self._send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
+            except FileError as exc:
+                self._send_error_json(str(exc), exc.status)
+            return
+
+        if path == "/api/auth/logout":
+            cookie = f"{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+            self._send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
+            return
+
+        if not self._require_auth():
+            return
+
+        try:
+            body = self._read_json()
+
+            if path == "/api/power":
+                action = str(body.get("action", "")).lower().strip()
+                if action == "start":
+                    state = self.ctx.mc.start()
+                elif action == "stop":
+                    state = self.ctx.mc.stop(restart=False)
+                elif action == "restart":
+                    cur = self.ctx.mc.get_state()["state"]
+                    if cur in ("offline", "crashed"):
+                        state = self.ctx.mc.start()
+                    else:
+                        state = self.ctx.mc.stop(restart=True)
+                elif action == "kill":
+                    state = self.ctx.mc.kill()
+                else:
+                    raise ValueError(f"Unknown power action: {action}")
+                self._send_json({"server": state})
+                return
+
+            if path == "/api/console/command":
+                cmd = str(body.get("command", ""))
+                self.ctx.mc.send_command(cmd)
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/console/clear":
+                self.ctx.mc.clear_logs()
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/setup/install":
+                sw = str(body.get("software", "paper"))
+                ver = str(body.get("version", "")).strip()
+                mem = body.get("memoryMb")
+                eula = bool(body.get("eulaAccepted", False))
+                state = self.ctx.mc.install_async(
+                    software=sw,
+                    version=ver,
+                    memory_mb=int(mem) if mem is not None else None,
+                    eula_accepted=eula,
+                )
+                self._send_json({"server": state}, status=202)
+                return
+
+            if path == "/api/startup":
+                patch: dict[str, Any] = {}
+                if "serverName" in body:
+                    patch["serverName"] = str(body["serverName"]).strip()[:64] or "mc-codespace-01"
+                if "description" in body:
+                    patch["description"] = str(body["description"]).strip()[:140]
+                if "jarFile" in body:
+                    jf = str(body["jarFile"]).strip()
+                    if not jf or "/" in jf or "\\" in jf or ".." in jf:
+                        raise ValueError("Invalid JAR filename")
+                    patch["jarFile"] = jf
+                if "memoryMb" in body:
+                    mem = int(body["memoryMb"])
+                    if mem < 512 or mem > 65536:
+                        raise ValueError("Memory must be between 512 and 65536 MB")
+                    patch["memoryMb"] = mem
+                if "minMemoryMb" in body:
+                    mm = int(body["minMemoryMb"])
+                    if mm < 256 or mm > 65536:
+                        raise ValueError("Min memory must be between 256 and 65536 MB")
+                    patch["minMemoryMb"] = mm
+                if "useAikarFlags" in body:
+                    patch["useAikarFlags"] = bool(body["useAikarFlags"])
+                if "customJvmFlags" in body:
+                    patch["customJvmFlags"] = str(body["customJvmFlags"]).strip()[:400]
+                if "autoRestart" in body:
+                    patch["autoRestart"] = bool(body["autoRestart"])
+                if "eulaAccepted" in body:
+                    patch["eulaAccepted"] = bool(body["eulaAccepted"])
+                if "port" in body:
+                    p = int(body["port"])
+                    if p < 1024 or p > 65535:
+                        raise ValueError("Port must be between 1024 and 65535")
+                    patch["port"] = p
+                    write_properties(SERVER_DIR, {"server-port": str(p)})
+                if patch.get("minMemoryMb") and patch.get("memoryMb") and patch["minMemoryMb"] > patch["memoryMb"]:
+                    patch["minMemoryMb"] = patch["memoryMb"]
+                self.ctx.config.update(patch)
+                self._send_json(
+                    {
+                        "config": self.ctx.config.public_config(),
+                        "startupCommand": " ".join(self.ctx.mc.build_startup_command()),
+                    }
+                )
+                return
+
+            if path == "/api/settings/password":
+                current = str(body.get("currentPassword", ""))
+                new_pw = str(body.get("newPassword", ""))
+                if self.ctx.config.auth_enabled() and not self.ctx.config.verify_panel_password(current):
+                    self._send_error_json("Current password is incorrect", 403)
+                    return
+                if new_pw and len(new_pw) < 6:
+                    raise ValueError("Password must be at least 6 characters (or empty to disable)")
+                self.ctx.config.set_panel_password(new_pw)
+                headers: dict[str, str] = {}
+                if new_pw:
+                    token = self.ctx.config.create_session_token()
+                    headers["Set-Cookie"] = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800"
+                self._send_json({"authEnabled": bool(new_pw)}, extra_headers=headers)
+                return
+
+            if path == "/api/files/write":
+                rel = str(body.get("path", ""))
+                content = str(body.get("content", ""))
+                self._send_json(write_text_file(SERVER_DIR, rel, content))
+                return
+
+            if path == "/api/files/mkdir":
+                rel = str(body.get("path", ""))
+                self._send_json(make_directory(SERVER_DIR, rel))
+                return
+
+            if path == "/api/files/rename":
+                src = str(body.get("from", ""))
+                dest = str(body.get("to", ""))
+                self._send_json(rename_entry(SERVER_DIR, src, dest))
+                return
+
+            if path == "/api/files/delete":
+                rel = str(body.get("path", ""))
+                delete_entry(SERVER_DIR, rel)
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/properties":
+                if "raw" in body:
+                    res = write_raw_properties(SERVER_DIR, str(body["raw"]))
+                elif isinstance(body.get("properties"), dict):
+                    res = write_properties(SERVER_DIR, body["properties"])
+                    if "server-port" in body["properties"]:
+                        try:
+                            p = int(body["properties"]["server-port"])
+                            if 1024 <= p <= 65535:
+                                self.ctx.config.update({"port": p})
+                        except ValueError:
+                            pass
+                else:
+                    raise ValueError("Provide 'properties' or 'raw'")
+                self._send_json(res)
+                return
+
+            if path == "/api/backups/create":
+                name = str(body.get("name", ""))
+                meta = create_backup(SERVER_DIR, BACKUPS_DIR, name=name)
+                backups = self.ctx.config.get("backups", [])
+                backups.insert(0, meta)
+                self.ctx.config.update({"backups": backups})
+                self.ctx.mc.log(f"[BACKUP] Created {meta['filename']} ({meta['size'] / 1048576:.1f} MiB)", source="panel")
+                self._send_json({"backup": meta, "backups": backups})
+                return
+
+            if path == "/api/backups/restore":
+                if self.ctx.mc.get_state()["state"] not in ("offline", "crashed"):
+                    raise RuntimeError("Stop the server before restoring a backup")
+                bid = str(body.get("id", ""))
+                restore_backup(SERVER_DIR, BACKUPS_DIR, bid)
+                self.ctx.mc.log(f"[BACKUP] Restored backup {bid}", source="panel")
+                self._send_json({"ok": True})
+                return
+
+            if path == "/api/backups/delete":
+                bid = str(body.get("id", ""))
+                bp = resolve_backup_file(BACKUPS_DIR, bid)
+                bp.unlink()
+                backups = [b for b in self.ctx.config.get("backups", []) if b.get("id") != bid]
+                self.ctx.config.update({"backups": backups})
+                self._send_json({"backups": backups})
+                return
+
+            if path == "/api/schedules":
+                name = str(body.get("name", "")).strip() or "New Schedule"
+                interval = max(1, min(10080, int(body.get("intervalMinutes", 30))))
+                action = str(body.get("action", "command")).strip()
+                if action not in ("save", "command", "backup", "restart"):
+                    raise ValueError("Invalid schedule action")
+                sched = {
+                    "id": secrets.token_hex(6),
+                    "name": name[:64],
+                    "enabled": bool(body.get("enabled", True)),
+                    "intervalMinutes": interval,
+                    "action": action,
+                    "payload": str(body.get("payload", "")).strip()[:200],
+                    "lastRun": None,
+                    "onlyWhenOnline": bool(body.get("onlyWhenOnline", action != "backup")),
+                }
+                schedules = self.ctx.config.get("schedules", [])
+                schedules.append(sched)
+                self.ctx.config.update({"schedules": schedules})
+                self._send_json({"schedule": sched, "schedules": schedules})
+                return
+
+            if path == "/api/schedules/toggle":
+                sid = str(body.get("id", ""))
+                schedules = self.ctx.config.get("schedules", [])
+                found = False
+                for s in schedules:
+                    if s.get("id") == sid:
+                        s["enabled"] = bool(body.get("enabled", not s.get("enabled")))
+                        found = True
+                        break
+                if not found:
+                    raise FileError("Schedule not found", 404)
+                self.ctx.config.update({"schedules": schedules})
+                self._send_json({"schedules": schedules})
+                return
+
+            if path == "/api/schedules/run":
+                sid = str(body.get("id", ""))
+                schedules = self.ctx.config.get("schedules", [])
+                target = next((s for s in schedules if s.get("id") == sid), None)
+                if not target:
+                    raise FileError("Schedule not found", 404)
+                target["lastRun"] = int(time.time() * 1000)
+                self.ctx.config.update({"schedules": schedules})
+                threading.Thread(target=self.ctx.scheduler.run_now, args=(target,), daemon=True).start()
+                self._send_json({"ok": True, "schedules": schedules})
+                return
+
+            if path == "/api/schedules/delete":
+                sid = str(body.get("id", ""))
+                schedules = [s for s in self.ctx.config.get("schedules", []) if s.get("id") != sid]
+                self.ctx.config.update({"schedules": schedules})
+                self._send_json({"schedules": schedules})
+                return
+
+            if path == "/api/tunnel/install":
+                self._send_json(self.ctx.playit.install_async(), status=202)
+                return
+
+            if path == "/api/tunnel/start":
+                self._send_json(self.ctx.playit.start())
+                return
+
+            if path == "/api/tunnel/stop":
+                self._send_json(self.ctx.playit.stop())
+                return
+
+            if path == "/api/danger/reset-world":
+                if self.ctx.mc.get_state()["state"] not in ("offline", "crashed"):
+                    raise RuntimeError("Stop the server before resetting the world")
+                if not hmac.compare_digest(str(body.get("confirm", "")), "RESET"):
+                    raise ValueError("Type RESET to confirm")
+                removed = reset_world_dirs(SERVER_DIR)
+                self.ctx.mc.log(f"[MCHOST] Reset world directories: {', '.join(removed) or 'none'}", source="panel")
+                self._send_json({"removed": removed})
+                return
+
+            if path == "/api/danger/wipe":
+                if self.ctx.mc.get_state()["state"] not in ("offline", "crashed"):
+                    raise RuntimeError("Stop the server before wiping server files")
+                if not hmac.compare_digest(str(body.get("confirm", "")), "WIPE"):
+                    raise ValueError("Type WIPE to confirm")
+                wipe_server_dir(SERVER_DIR)
+                self.ctx.mc.log("[MCHOST] Wiped all server files.", source="panel")
+                self._send_json({"ok": True})
+                return
+
+            self._send_error_json("API endpoint not found", 404)
+        except FileError as exc:
+            self._send_error_json(str(exc), exc.status)
+        except (ValueError, RuntimeError) as exc:
+            self._send_error_json(str(exc), 400)
+        except Exception as exc:
+            self._send_error_json(f"Internal error: {exc}", 500)
+
+    def do_PUT(self) -> None:
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path != "/api/files/upload":
+            self._send_error_json("Not found", 404)
+            return
+        if not self._origin_ok():
+            self._send_error_json("Cross-origin request blocked", 403)
+            return
+        if not self._require_auth():
+            return
+        qs = urllib.parse.parse_qs(parsed.query)
+        rel = (qs.get("path") or [""])[0]
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+            res = save_uploaded_stream(SERVER_DIR, rel, self.rfile, length)
+            self._send_json(res)
+        except FileError as exc:
+            self._send_error_json(str(exc), exc.status)
+        except Exception as exc:
+            self._send_error_json(f"Upload failed: {exc}", 500)
+
+
+class ReusableThreadingHTTPServer(http.server.ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+def main() -> None:
+    host = os.environ.get("MCHOST_HOST", "0.0.0.0")
+    port = int(os.environ.get("MCHOST_PORT", os.environ.get("PORT", "8080")))
+
+    ctx = PanelContext()
+    ctx.start_background()
+
+    class BoundHandler(PanelHandler):
+        pass
+
+    BoundHandler.ctx = ctx
+
+    httpd = ReusableThreadingHTTPServer((host, port), BoundHandler)
+
+    def _handle_exit(signum: int, frame: Any) -> None:
+        print("\n[MCHOST] Shutting down panel cleanly...", flush=True)
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGINT, _handle_exit)
+    signal.signal(signal.SIGTERM, _handle_exit)
+
+    cs_name = os.environ.get("CODESPACE_NAME", "")
+    cs_domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "")
+    print("============================================================", flush=True)
+    print("  MCHOST — Pterodactyl-style Minecraft Panel for Codespaces", flush=True)
+    print(f"  Local URL : http://127.0.0.1:{port}", flush=True)
+    if cs_name and cs_domain:
+        print(f"  Codespace : https://{cs_name}-{port}.{cs_domain}", flush=True)
+    print(f"  Auth      : {'Password enabled' if ctx.config.auth_enabled() else 'Disabled (Codespaces private port)'}", flush=True)
+    print("============================================================", flush=True)
+
+    try:
+        httpd.serve_forever()
+    finally:
+        ctx.shutdown()
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

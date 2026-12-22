@@ -1,0 +1,28 @@
+{
+  "name": "MCHOST — Minecraft Panel (Pterodactyl UI)",
+  "image": "mcr.microsoft.com/devcontainers/java:21",
+  "features": {
+    "ghcr.io/devcontainers/features/python:1": {
+      "version": "3.12"
+    }
+  },
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": {
+      "label": "MCHOST Panel",
+      "onAutoForward": "openPreview",
+      "visibility": "private"
+    }
+  },
+  "postCreateCommand": "chmod +x scripts/start.sh",
+  "postStartCommand": "nohup bash scripts/start.sh > /tmp/mchost-panel.log 2>&1 &",
+  "customizations": {
+    "vscode": {
+      "settings": {
+        "files.exclude": {
+          "**/__pycache__": true
+        }
+      }
+    }
+  }
+}

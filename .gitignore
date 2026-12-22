@@ -1,0 +1,12 @@
+# Runtime data (worlds, jars, backups, secrets)
+server-data/
+.panel-data/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local logs & temp files
+*.log
+*.tmp
+.DS_Store

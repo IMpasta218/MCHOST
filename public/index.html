@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCHOST — Pterodactyl Panel for Codespaces</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Auth Overlay -->
+  <div id="login-overlay" class="overlay hidden">
+    <div class="login-card">
+      <div class="brand-lockup center">
+        <svg class="brand-icon lg" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M4 17.5L15.5 5l4.2 5.2L28 8l-5.8 9.2L17 15.6 11.4 27 9.6 19.6 4 17.5Z" fill="#0ea5e9"/>
+          <path d="M15.5 5l4.2 5.2L17 15.6l-3.4-3.8L15.5 5Z" fill="#7dd3fc"/>
+        </svg>
+        <span class="brand-name">MCHOST</span>
+      </div>
+      <p class="login-subtitle">Enter the panel password to manage this server.</p>
+      <form id="login-form">
+        <label class="field-label" for="login-password">Password</label>
+        <input id="login-password" type="password" class="input" placeholder="Panel password" required autocomplete="current-password" />
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Top Navbar -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="topbar-left">
+        <div class="brand-lockup">
+          <svg class="brand-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <path d="M4 17.5L15.5 5l4.2 5.2L28 8l-5.8 9.2L17 15.6 11.4 27 9.6 19.6 4 17.5Z" fill="#0ea5e9"/>
+            <path d="M15.5 5l4.2 5.2L17 15.6l-3.4-3.8L15.5 5Z" fill="#7dd3fc"/>
+          </svg>
+          <span class="brand-name">MCHOST</span>
+        </div>
+        <span class="topbar-divider">/</span>
+        <span id="nav-server-name" class="nav-server-name">mc-codespace-01</span>
+        <span id="nav-status-pill" class="status-pill offline">
+          <span class="status-dot"></span>
+          <span class="status-text">Offline</span>
+        </span>
+      </div>
+      <div class="topbar-right">
+        <button id="nav-tunnel-chip" class="tunnel-chip hidden" title="Copy public Minecraft address">
+          <span class="chip-dot"></span>
+          <span id="nav-tunnel-addr"></span>
+        </button>
+        <span id="nav-env-badge" class="env-badge hidden">Codespaces</span>
+        <button id="nav-logout-btn" class="icon-btn hidden" title="Sign out" aria-label="Sign out">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Secondary Pterodactyl Tab Bar -->
+  <nav class="subnav" aria-label="Server navigation">
+    <div class="container subnav-inner">
+      <button class="tab-btn active" data-tab="console">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>Console</span>
+      </button>
+      <button class="tab-btn" data-tab="files">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+        <span>Files</span>
+      </button>
+      <button class="tab-btn" data-tab="schedules">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+        <span>Schedules</span>
+      </button>
+      <button class="tab-btn" data-tab="backups">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+        <span>Backups</span>
+      </button>
+      <button class="tab-btn" data-tab="network">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+        <span>Network</span>
+      </button>
+      <button class="tab-btn" data-tab="startup">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span>Startup</span>
+      </button>
+      <button class="tab-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- Main Content -->
+  <main class="container main-content">
+    <!-- Connection warning -->
+    <div id="sse-banner" class="alert alert-warn hidden">
+      Live console stream disconnected — reconnecting automatically…
+    </div>
+
+    <!-- ===== TAB: CONSOLE ===== -->
+    <section id="tab-console" class="tab-panel active">
+      <div class="page-head">
+        <div>
+          <h1 id="server-heading" class="page-title">mc-codespace-01</h1>
+          <p id="server-description" class="page-desc">GitHub Codespaces Minecraft Server</p>
+        </div>
+        <div class="power-bar">
+          <button id="btn-start" class="btn btn-success">Start</button>
+          <button id="btn-restart" class="btn btn-neutral">Restart</button>
+          <button id="btn-stop" class="btn btn-warn">Stop</button>
+          <button id="btn-kill" class="btn btn-danger">Kill</button>
+        </div>
+      </div>
+
+      <!-- First-run Setup Wizard Banner -->
+      <div id="setup-banner" class="card setup-card hidden">
+        <div class="setup-head">
+          <div>
+            <h2>No Minecraft Server Installed Yet</h2>
+            <p class="muted">Pick a server type and version to download and configure your Codespaces Minecraft server automatically.</p>
+          </div>
+          <span class="badge badge-info">Quick Setup</span>
+        </div>
+        <form id="setup-form" class="setup-grid">
+          <div>
+            <label class="field-label" for="setup-software">Server Software</label>
+            <select id="setup-software" class="input">
+              <option value="paper">Paper (Recommended — Plugins &amp; Fast)</option>
+              <option value="purpur">Purpur (Paper fork with extra tweaks)</option>
+              <option value="fabric">Fabric (Lightweight Modding)</option>
+              <option value="vanilla">Vanilla (Official Mojang)</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="setup-version">Minecraft Version</label>
+            <select id="setup-version" class="input">
+              <option value="1.21.4">Loading versions…</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="setup-memory">Allocated RAM (<span id="setup-memory-label">4096 MB</span>)</label>
+            <input id="setup-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
+          </div>
+          <div class="setup-actions">
+            <label class="checkbox-label">
+              <input id="setup-eula" type="checkbox" />
+              <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+            </label>
+            <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Console 2-column grid -->
+      <div class="console-layout">
+        <div class="console-column">
+          <div class="terminal-shell">
+            <div class="terminal-toolbar">
+              <span class="terminal-title">
+                <span class="term-dots"><i></i><i></i><i></i></span>
+                server console
+              </span>
+              <div class="terminal-tools">
+                <input id="console-filter" type="text" class="term-filter" placeholder="Filter logs…" />
+                <button id="btn-toggle-ts" class="term-btn" title="Toggle timestamps">Time</button>
+                <button id="btn-toggle-scroll" class="term-btn active" title="Auto-scroll">Auto</button>
+                <button id="btn-copy-logs" class="term-btn" title="Copy logs">Copy</button>
+                <button id="btn-clear-logs" class="term-btn" title="Clear console">Clear</button>
+              </div>
+            </div>
+            <div id="console-output" class="terminal-output" role="log" aria-live="polite"></div>
+            <form id="console-form" class="terminal-input-bar">
+              <span class="term-prompt">&gt;_</span>
+              <input id="console-input" type="text" class="term-input" placeholder="Type a command… (e.g. list, op PlayerName, say hello)" autocomplete="off" spellcheck="false" />
+              <button type="submit" class="term-send">Send</button>
+            </form>
+          </div>
+
+          <!-- Live Charts Row (Classic Pterodactyl style) -->
+          <div class="charts-grid">
+            <div class="card chart-card">
+              <div class="chart-head">
+                <span class="stat-label">CPU Load</span>
+                <span id="chart-cpu-val" class="chart-val">0.0%</span>
+              </div>
+              <svg id="chart-cpu" class="sparkline" viewBox="0 0 300 72" preserveAspectRatio="none"></svg>
+            </div>
+            <div class="card chart-card">
+              <div class="chart-head">
+                <span class="stat-label">Memory Usage</span>
+                <span id="chart-mem-val" class="chart-val">0 / 0 MiB</span>
+              </div>
+              <svg id="chart-mem" class="sparkline" viewBox="0 0 300 72" preserveAspectRatio="none"></svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right Sidebar Stat Tiles -->
+        <aside class="stats-sidebar">
+          <div id="tile-address" class="card stat-tile clickable" title="Click to copy address">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">Address</div>
+              <div id="stat-address" class="stat-value mono">127.0.0.1:25565</div>
+              <div id="stat-address-hint" class="stat-sub">Set up Network tunnel to share</div>
+            </div>
+          </div>
+
+          <div class="card stat-tile">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">Uptime</div>
+              <div id="stat-uptime" class="stat-value">Offline</div>
+            </div>
+          </div>
+
+          <div class="card stat-tile">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">CPU Load</div>
+              <div id="stat-cpu" class="stat-value">0.0%</div>
+              <div id="stat-cpu-sub" class="stat-sub">Container cores</div>
+            </div>
+          </div>
+
+          <div class="card stat-tile">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 19v-3"/><path d="M10 19v-3"/><path d="M14 19v-3"/><path d="M18 19v-3"/><rect x="2" y="6" width="20" height="10" rx="2"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">Memory</div>
+              <div id="stat-memory" class="stat-value">0 MiB</div>
+              <div id="stat-memory-sub" class="stat-sub">of 0 MiB host RAM</div>
+            </div>
+          </div>
+
+          <div class="card stat-tile">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">Disk Usage</div>
+              <div id="stat-disk" class="stat-value">0 MiB</div>
+              <div id="stat-disk-sub" class="stat-sub">server-data directory</div>
+            </div>
+          </div>
+
+          <div class="card stat-tile">
+            <div class="stat-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </div>
+            <div class="stat-body">
+              <div class="stat-label">Players &amp; Software</div>
+              <div id="stat-players" class="stat-value">0 online</div>
+              <div id="stat-software" class="stat-sub">Paper — not installed</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ===== TAB: FILES ===== -->
+    <section id="tab-files" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">File Manager</h1>
+          <div id="file-breadcrumbs" class="breadcrumbs"></div>
+        </div>
+        <div class="action-bar">
+          <button id="btn-file-mkdir" class="btn btn-neutral">New Directory</button>
+          <button id="btn-file-new" class="btn btn-neutral">New File</button>
+          <label class="btn btn-primary file-upload-btn">
+            Upload
+            <input id="file-upload-input" type="file" multiple hidden />
+          </label>
+        </div>
+      </div>
+
+      <div id="file-dropzone" class="card table-card">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th class="col-size">Size</th>
+              <th class="col-date">Modified</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="file-tbody"></tbody>
+        </table>
+      </div>
+      <p class="hint-text">Tip: Drag and drop plugins, mods, or world files anywhere onto the table to upload them into the current folder.</p>
+    </section>
+
+    <!-- ===== TAB: SCHEDULES ===== -->
+    <section id="tab-schedules" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Schedules</h1>
+          <p class="page-desc">Automate recurring world saves, backups, console commands, or restarts.</p>
+        </div>
+        <button id="btn-new-schedule" class="btn btn-primary">Create Schedule</button>
+      </div>
+      <div id="schedules-list" class="stack-list"></div>
+    </section>
+
+    <!-- ===== TAB: BACKUPS ===== -->
+    <section id="tab-backups" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Backups</h1>
+          <p class="page-desc">Create compressed <code>.tar.gz</code> snapshots of your entire <code>server-data/</code> directory.</p>
+        </div>
+        <button id="btn-create-backup" class="btn btn-primary">Create Backup</button>
+      </div>
+      <div class="card table-card">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Backup</th>
+              <th class="col-size">Size</th>
+              <th class="col-date">Created</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="backups-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ===== TAB: NETWORK (PLAYIT.GG TUNNEL) ===== -->
+    <section id="tab-network" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Network &amp; Tunnel</h1>
+          <p class="page-desc">Expose your Minecraft server outside GitHub Codespaces.</p>
+        </div>
+      </div>
+
+      <div class="alert alert-info">
+        <strong>Why you need a tunnel on GitHub Codespaces:</strong> Codespaces port forwarding only exposes HTTP/HTTPS web traffic (like this panel on port 8080). Raw Minecraft TCP traffic on port <code>25565</code> cannot be joined directly through a <code>*.app.github.dev</code> URL — use <strong>playit.gg</strong> below to get a free public address friends can join.
+      </div>
+
+      <div class="two-col-grid">
+        <div class="card panel-card">
+          <div class="card-head-row">
+            <h2>Primary Allocation</h2>
+            <span class="badge badge-neutral">Internal</span>
+          </div>
+          <div class="alloc-row">
+            <div>
+              <div class="stat-label">Bind Address</div>
+              <div class="mono alloc-val">0.0.0.0:<span id="net-port">25565</span></div>
+            </div>
+            <div>
+              <div class="stat-label">Protocol</div>
+              <div class="alloc-val">TCP (Minecraft Java)</div>
+            </div>
+            <div>
+              <div class="stat-label">Visibility</div>
+              <div class="alloc-val">Private to Codespace</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card panel-card">
+          <div class="card-head-row">
+            <h2>playit.gg Tunnel Agent</h2>
+            <span id="tunnel-badge" class="badge badge-neutral">Stopped</span>
+          </div>
+          <p class="muted small">Official free TCP/UDP tunnel designed for Minecraft servers without router port forwarding.</p>
+          <div id="tunnel-claim-box" class="tunnel-highlight hidden">
+            <div class="stat-label">Claim this tunnel in your browser:</div>
+            <a id="tunnel-claim-link" href="#" target="_blank" rel="noopener noreferrer" class="mono"></a>
+          </div>
+          <div id="tunnel-addr-box" class="tunnel-highlight success hidden">
+            <div class="stat-label">Public Minecraft Address</div>
+            <div class="copy-inline">
+              <code id="tunnel-public-addr"></code>
+              <button id="btn-copy-tunnel" class="btn btn-sm btn-primary">Copy</button>
+            </div>
+          </div>
+          <div class="action-bar mt">
+            <button id="btn-tunnel-install" class="btn btn-neutral">Install playit.gg</button>
+            <button id="btn-tunnel-start" class="btn btn-success">Start Tunnel</button>
+            <button id="btn-tunnel-stop" class="btn btn-danger">Stop Tunnel</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card panel-card mt">
+        <h3>Tunnel Agent Log</h3>
+        <pre id="tunnel-logs" class="mini-terminal">playit.gg agent is not running.</pre>
+      </div>
+    </section>
+
+    <!-- ===== TAB: STARTUP ===== -->
+    <section id="tab-startup" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Startup Parameters</h1>
+          <p class="page-desc">Configure how Java launches your Minecraft server.</p>
+        </div>
+        <button id="btn-open-reinstall" class="btn btn-neutral">Switch Software / Version</button>
+      </div>
+
+      <div class="card panel-card">
+        <div class="card-head-row">
+          <span class="stat-label">Startup Command</span>
+          <div class="copy-inline">
+            <span id="java-version-badge" class="badge badge-info">Java: checking…</span>
+            <button id="btn-copy-cmd" class="btn btn-sm btn-neutral">Copy</button>
+          </div>
+        </div>
+        <pre id="startup-cmd-preview" class="code-box">java -jar server.jar nogui</pre>
+      </div>
+
+      <form id="startup-form" class="two-col-grid mt">
+        <div class="card panel-card">
+          <label class="field-label" for="st-name">Server Display Name</label>
+          <input id="st-name" class="input" type="text" maxlength="64" />
+        </div>
+        <div class="card panel-card">
+          <label class="field-label" for="st-desc">Description</label>
+          <input id="st-desc" class="input" type="text" maxlength="140" />
+        </div>
+        <div class="card panel-card">
+          <label class="field-label" for="st-jar">Server JAR File</label>
+          <input id="st-jar" class="input mono" type="text" placeholder="server.jar" />
+        </div>
+        <div class="card panel-card">
+          <label class="field-label" for="st-port">Server Port</label>
+          <input id="st-port" class="input mono" type="number" min="1024" max="65535" />
+        </div>
+        <div class="card panel-card">
+          <label class="field-label" for="st-maxmem">Max Memory (MB)</label>
+          <input id="st-maxmem" class="input mono" type="number" min="512" max="65536" step="256" />
+          <p class="field-help">Leave at least 1–2 GB free for the Codespace OS.</p>
+        </div>
+        <div class="card panel-card">
+          <label class="field-label" for="st-minmem">Min Memory (MB)</label>
+          <input id="st-minmem" class="input mono" type="number" min="256" max="65536" step="256" />
+        </div>
+        <div class="card panel-card span-2">
+          <label class="field-label" for="st-flags">Custom JVM Flags</label>
+          <input id="st-flags" class="input mono" type="text" placeholder="-Dfile.encoding=UTF-8" />
+          <div class="toggles-row mt">
+            <label class="checkbox-label">
+              <input id="st-aikar" type="checkbox" />
+              <span>Enable Aikar's G1GC Flags (recommended for Paper/Purpur)</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="st-autorestart" type="checkbox" />
+              <span>Auto-restart on unexpected crash (max 3x in 2 min)</span>
+            </label>
+            <label class="checkbox-label">
+              <input id="st-eula" type="checkbox" />
+              <span>Minecraft EULA Accepted</span>
+            </label>
+          </div>
+        </div>
+        <div class="span-2 form-submit-row">
+          <button type="submit" class="btn btn-primary">Save Startup Configuration</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== TAB: SETTINGS ===== -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Settings</h1>
+          <p class="page-desc">Manage <code>server.properties</code>, quick player commands, panel security, and resets.</p>
+        </div>
+      </div>
+
+      <!-- server.properties editor -->
+      <div class="card panel-card">
+        <div class="card-head-row">
+          <h2>server.properties</h2>
+          <div class="action-bar">
+            <button id="btn-props-toggle" class="btn btn-sm btn-neutral">Raw Editor</button>
+            <button id="btn-props-save" class="btn btn-sm btn-primary">Save Properties</button>
+          </div>
+        </div>
+        <div id="props-visual-grid" class="props-grid"></div>
+        <textarea id="props-raw-editor" class="code-textarea hidden" spellcheck="false"></textarea>
+      </div>
+
+      <div class="two-col-grid mt">
+        <!-- Quick Player Actions -->
+        <div class="card panel-card">
+          <h2>Quick Player Actions</h2>
+          <p class="muted small">Sends commands directly to the running server console.</p>
+          <div class="inline-form mt">
+            <input id="player-name-input" class="input" type="text" placeholder="Minecraft username" />
+            <div class="action-bar wrap">
+              <button class="btn btn-sm btn-neutral" data-pcmd="op">Op</button>
+              <button class="btn btn-sm btn-neutral" data-pcmd="deop">Deop</button>
+              <button class="btn btn-sm btn-neutral" data-pcmd="whitelist add">Whitelist</button>
+              <button class="btn btn-sm btn-warn" data-pcmd="kick">Kick</button>
+              <button class="btn btn-sm btn-danger" data-pcmd="ban">Ban</button>
+            </div>
+          </div>
+          <div id="online-players-chips" class="chips-row mt"></div>
+        </div>
+
+        <!-- Panel Password Protection -->
+        <div class="card panel-card">
+          <div class="card-head-row">
+            <h2>Panel Access Password</h2>
+            <span id="auth-status-badge" class="badge badge-warn">Disabled</span>
+          </div>
+          <p class="muted small">Codespaces keeps port 8080 private to your GitHub account by default. Set a password if you ever make the port public.</p>
+          <form id="password-form" class="mt">
+            <div id="current-pw-wrap" class="hidden">
+              <label class="field-label" for="pw-current">Current Password</label>
+              <input id="pw-current" class="input" type="password" />
+            </div>
+            <label class="field-label" for="pw-new">New Password (leave empty to disable)</label>
+            <input id="pw-new" class="input" type="password" placeholder="At least 6 characters" />
+            <button type="submit" class="btn btn-primary btn-sm mt">Update Password</button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Danger Zone -->
+      <div class="card panel-card danger-card mt">
+        <h2>Danger Zone</h2>
+        <div class="danger-row">
+          <div>
+            <strong>Reset World</strong>
+            <p class="muted small">Deletes <code>world</code>, <code>world_nether</code>, and <code>world_the_end</code> while keeping plugins, mods, and configs.</p>
+          </div>
+          <button id="btn-reset-world" class="btn btn-warn">Reset World</button>
+        </div>
+        <div class="danger-row">
+          <div>
+            <strong>Wipe Server Files</strong>
+            <p class="muted small">Deletes everything inside <code>server-data/</code>. Backups in <code>.panel-data/backups/</code> are preserved.</p>
+          </div>
+          <button id="btn-wipe-server" class="btn btn-danger">Wipe Server</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>MCHOST — Pterodactyl-style UI for GitHub Codespaces</span>
+    <span class="muted">Zero-dependency Python + SSE backend · Optional playit.gg tunneling</span>
+  </footer>
+
+  <!-- File Editor Modal -->
+  <div id="editor-modal" class="overlay hidden">
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <div>
+          <h3 id="editor-title">Edit File</h3>
+          <span id="editor-path" class="muted mono small"></span>
+        </div>
+        <div class="action-bar">
+          <button id="editor-save-btn" class="btn btn-primary btn-sm">Save (Ctrl+S)</button>
+          <button id="editor-close-btn" class="btn btn-neutral btn-sm">Close</button>
+        </div>
+      </div>
+      <textarea id="editor-textarea" class="code-textarea editor-full" spellcheck="false"></textarea>
+    </div>
+  </div>
+
+  <!-- Generic Prompt / Confirm / Schedule Modal -->
+  <div id="dialog-modal" class="overlay hidden">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="dialog-title">Confirm</h3>
+        <button id="dialog-close-btn" class="btn btn-neutral btn-sm">×</button>
+      </div>
+      <div id="dialog-body" class="modal-body"></div>
+      <div class="modal-foot">
+        <button id="dialog-cancel-btn" class="btn btn-neutral">Cancel</button>
+        <button id="dialog-ok-btn" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
