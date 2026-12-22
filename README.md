@@ -8,11 +8,15 @@ A lightweight, **Pterodactyl-style web control panel** built specifically for ru
 ## Features
 
 - **Console** — Real-time streaming terminal with ANSI colors, search/filter, timestamps toggle, auto-scroll, command history (↑/↓), power controls (`Start` / `Restart` / `Stop` / `Kill`), live CPU/Memory SVG sparkline charts, and quick server info tiles.
-- **Quick Setup Wizard** — One-click installer fetching live versions from official APIs:
-  - **Paper** (`fill.papermc.io/v3`) with SHA-256 verification
-  - **Purpur** (`api.purpurmc.org/v2`)
-  - **Fabric** (`meta.fabricmc.net/v2`)
-  - **Vanilla** (`piston-meta.mojang.com`)
+- **Software, Proxies & Modloaders** — Install directly from official APIs or BuildTools:
+  - **Plugin Servers:** **Paper** (`fill.papermc.io/v3` + SHA-256), **Purpur**, **Pufferfish**, **Folia** (multithreaded), **Spigot** (official BuildTools), and **CraftBukkit** (official BuildTools)
+  - **Modloaders:** **Fabric**, **Quilt**, **NeoForge**, and **Forge** — with live Minecraft version + loader version pickers and automatic `@libraries/.../unix_args.txt` launching for modern Forge/NeoForge
+  - **Proxies:** **Velocity**, **BungeeCord**, and **Waterfall** (legacy)
+  - **Vanilla:** Official Mojang server JARs (with SHA-1 verification)
+- **Modpacks (Modrinth & CurseForge + Local Upload)** —
+  - Browse, search, pick versions, and install **Modrinth** `.mrpack` modpacks with **no API key** (auto-installs required modloader, downloads server-compatible mods with SHA-512/SHA-1 checks, extracts `overrides/` and `server-overrides/`).
+  - Browse and install **CurseForge** modpacks (using a free CurseForge API key saved in Settings or `CURSEFORGE_API_KEY`; automatically prefers official server packs when available, or installs from `manifest.json`).
+  - Upload any local **`.mrpack`**, CurseForge **`manifest.json` `.zip`**, or pre-built **server pack `.zip`** directly without needing any API key.
 - **File Manager** — Sandboxed browser for `server-data/` with built-in code editor (`Ctrl+S`), drag-and-drop uploads, new file/folder, rename, download, and delete.
 - **Schedules** — Recurring interval tasks (`save-all`, console command, backup, or restart).
 - **Backups** — Compressed `.tar.gz` snapshots stored in `.panel-data/backups/` with safe validated restore, download, and delete.

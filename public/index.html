@@ -69,6 +69,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
         <span>Files</span>
       </button>
+      <button class="tab-btn" data-tab="software">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        <span>Software &amp; Modpacks</span>
+      </button>
       <button class="tab-btn" data-tab="schedules">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
         <span>Schedules</span>
@@ -127,10 +131,28 @@
           <div>
             <label class="field-label" for="setup-software">Server Software</label>
             <select id="setup-software" class="input">
-              <option value="paper">Paper (Recommended — Plugins &amp; Fast)</option>
-              <option value="purpur">Purpur (Paper fork with extra tweaks)</option>
-              <option value="fabric">Fabric (Lightweight Modding)</option>
-              <option value="vanilla">Vanilla (Official Mojang)</option>
+              <optgroup label="Plugin Servers">
+                <option value="paper">Paper (Recommended)</option>
+                <option value="purpur">Purpur</option>
+                <option value="pufferfish">Pufferfish</option>
+                <option value="folia">Folia (Multithreaded)</option>
+                <option value="spigot">Spigot (BuildTools)</option>
+                <option value="craftbukkit">CraftBukkit (BuildTools)</option>
+              </optgroup>
+              <optgroup label="Modloaders">
+                <option value="fabric">Fabric</option>
+                <option value="quilt">Quilt</option>
+                <option value="neoforge">NeoForge</option>
+                <option value="forge">Forge</option>
+              </optgroup>
+              <optgroup label="Proxies">
+                <option value="velocity">Velocity Proxy</option>
+                <option value="bungeecord">BungeeCord Proxy</option>
+                <option value="waterfall">Waterfall Proxy (Legacy)</option>
+              </optgroup>
+              <optgroup label="Vanilla">
+                <option value="vanilla">Vanilla (Official Mojang)</option>
+              </optgroup>
             </select>
           </div>
           <div>
@@ -148,7 +170,10 @@
               <input id="setup-eula" type="checkbox" />
               <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
             </label>
-            <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
+            <div class="action-bar">
+              <button id="btn-browse-modpacks" type="button" class="btn btn-neutral">Browse Modpacks &amp; Loaders →</button>
+              <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
+            </div>
           </div>
         </form>
       </div>
@@ -298,6 +323,121 @@
         </table>
       </div>
       <p class="hint-text">Tip: Drag and drop plugins, mods, or world files anywhere onto the table to upload them into the current folder.</p>
+    </section>
+
+    <!-- ===== TAB: SOFTWARE & MODPACKS ===== -->
+    <section id="tab-software" class="tab-panel">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">Software, Modloaders &amp; Modpacks</h1>
+          <p class="page-desc">Install plugin servers, proxies, modloaders, vanilla, or full modpacks from Modrinth and CurseForge.</p>
+        </div>
+        <div class="subtab-switch" role="tablist">
+          <button class="subtab-btn active" data-swview="engines">Server Software</button>
+          <button class="subtab-btn" data-swview="modpacks">Modpacks</button>
+        </div>
+      </div>
+
+      <!-- Installed Modpack Banner (when applicable) -->
+      <div id="installed-modpack-banner" class="alert alert-info hidden"></div>
+
+      <!-- Subview: Server Software & Modloaders -->
+      <div id="swview-engines">
+        <div class="filter-pills">
+          <button class="pill-btn active" data-swcat="all">All</button>
+          <button class="pill-btn" data-swcat="plugins">Plugins (Paper, Spigot, Bukkit…)</button>
+          <button class="pill-btn" data-swcat="modloaders">Modloaders (Fabric, Forge, NeoForge, Quilt)</button>
+          <button class="pill-btn" data-swcat="proxies">Proxies (Velocity, BungeeCord, Waterfall)</button>
+          <button class="pill-btn" data-swcat="vanilla">Vanilla</button>
+        </div>
+
+        <div id="software-grid" class="software-grid mt"></div>
+
+        <!-- Selected Software Installer Bar -->
+        <div id="sw-installer-card" class="card panel-card mt sw-installer-card">
+          <div class="card-head-row">
+            <div>
+              <h2 id="sw-selected-title">Paper</h2>
+              <p id="sw-selected-desc" class="muted small">High-performance Spigot/Bukkit fork supporting plugins.</p>
+            </div>
+            <span id="sw-selected-badge" class="badge badge-info">Recommended</span>
+          </div>
+          <div id="sw-buildtools-note" class="alert alert-warn hidden">
+            <strong>BuildTools compile required:</strong> SpigotMC does not distribute prebuilt Spigot/CraftBukkit JARs, so MCHOST downloads official <code>BuildTools.jar</code> and compiles it right in your Codespace (usually 2–4 minutes).
+          </div>
+          <form id="sw-install-form" class="sw-install-grid">
+            <div>
+              <label class="field-label" for="sw-mc-version">Minecraft Version</label>
+              <select id="sw-mc-version" class="input"></select>
+            </div>
+            <div id="sw-loader-wrap" class="hidden">
+              <label class="field-label" for="sw-loader-version">Loader Version</label>
+              <select id="sw-loader-version" class="input"></select>
+            </div>
+            <div>
+              <label class="field-label" for="sw-memory">Allocated RAM (<span id="sw-memory-label">4096 MB</span>)</label>
+              <input id="sw-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
+            </div>
+            <div class="setup-actions">
+              <label class="checkbox-label">
+                <input id="sw-eula" type="checkbox" />
+                <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+              </label>
+              <button id="btn-sw-install" type="submit" class="btn btn-primary">Install Software</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
+      <!-- Subview: Modpacks Browser (Modrinth + CurseForge + Upload) -->
+      <div id="swview-modpacks" class="hidden">
+        <div class="card panel-card">
+          <div class="mp-top-row">
+            <div class="subtab-switch">
+              <button class="provider-btn active" data-provider="modrinth">Modrinth</button>
+              <button class="provider-btn" data-provider="curseforge">CurseForge</button>
+            </div>
+            <label class="btn btn-neutral file-upload-btn">
+              Upload .mrpack / .zip
+              <input id="modpack-upload-input" type="file" accept=".mrpack,.zip" hidden />
+            </label>
+          </div>
+
+          <div id="cf-key-banner" class="alert alert-warn mt hidden">
+            <div class="cf-key-row">
+              <div>
+                <strong>CurseForge API Key needed to browse CurseForge:</strong>
+                <span class="small">Get a free key from <a href="https://console.curseforge.com/" target="_blank" rel="noopener noreferrer">console.curseforge.com</a>, or upload a downloaded <code>.zip</code> server pack anytime without a key.</span>
+              </div>
+              <div class="copy-inline">
+                <input id="cf-key-inline-input" type="password" class="input mono" placeholder="CurseForge API key" style="width:220px" />
+                <button id="btn-cf-key-inline-save" type="button" class="btn btn-primary btn-sm">Save Key</button>
+              </div>
+            </div>
+          </div>
+
+          <form id="mp-search-form" class="mp-search-grid mt">
+            <input id="mp-query" type="text" class="input" placeholder="Search modpacks (e.g. All the Mods, Cobblemon, Better MC…)" />
+            <select id="mp-loader" class="input">
+              <option value="">Any Loader</option>
+              <option value="fabric">Fabric</option>
+              <option value="forge">Forge</option>
+              <option value="neoforge">NeoForge</option>
+              <option value="quilt">Quilt</option>
+            </select>
+            <input id="mp-mcver" type="text" class="input mono" placeholder="MC version (e.g. 1.21.1)" />
+            <select id="mp-sort" class="input">
+              <option value="downloads">Most Downloaded</option>
+              <option value="relevance">Relevance</option>
+              <option value="updated">Recently Updated</option>
+              <option value="newest">Newest</option>
+            </select>
+            <button type="submit" class="btn btn-primary">Search</button>
+          </form>
+        </div>
+
+        <div id="mp-results" class="mp-grid mt"></div>
+      </div>
     </section>
 
     <!-- ===== TAB: SCHEDULES ===== -->
@@ -530,6 +670,19 @@
             <button type="submit" class="btn btn-primary btn-sm mt">Update Password</button>
           </form>
         </div>
+      </div>
+
+      <!-- CurseForge API Key Card -->
+      <div class="card panel-card mt">
+        <div class="card-head-row">
+          <h2>CurseForge API Key</h2>
+          <span id="cf-status-badge" class="badge badge-neutral">Not set</span>
+        </div>
+        <p class="muted small">Required only for browsing/installing CurseForge modpacks directly. Modrinth modpacks and uploaded <code>.mrpack</code> / <code>.zip</code> packs work without a key.</p>
+        <form id="cf-key-form" class="copy-inline mt">
+          <input id="cf-key-settings-input" type="password" class="input mono" placeholder="Paste CurseForge API key (leave empty to clear)" style="max-width:420px" />
+          <button type="submit" class="btn btn-primary btn-sm">Save API Key</button>
+        </form>
       </div>
 
       <!-- Danger Zone -->

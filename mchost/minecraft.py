@@ -12,8 +12,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .config import ConfigStore
-from .downloaders import install_server_jar
+from .downloaders import install_server_software
 from .files import resolve_safe_path
+from .modpacks import install_modpack_from_archive, install_modpack_remote
 from .properties import write_properties
 
 AIKAR_FLAGS = [
@@ -70,17 +71,24 @@ class MinecraftManager:
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
+            launch_mode = self.config.get("launchMode", "jar")
             jar_name = self.config.get("jarFile", "server.jar")
-            jar_exists = False
+            args_file = self.config.get("argsFile", "")
+            installed = False
             try:
-                jar_exists = resolve_safe_path(self.server_dir, jar_name).is_file()
+                if launch_mode == "args" and args_file:
+                    installed = resolve_safe_path(self.server_dir, args_file).is_file()
+                elif jar_name:
+                    installed = resolve_safe_path(self.server_dir, jar_name).is_file()
             except Exception:
-                jar_exists = False
+                installed = False
             uptime = int(time.time() - self._started_at) if self._started_at and self._state in ("starting", "online", "stopping") else 0
             return {
                 "state": self._state,
-                "jarInstalled": jar_exists,
+                "jarInstalled": installed,
+                "launchMode": launch_mode,
                 "jarFile": jar_name,
+                "argsFile": args_file,
                 "uptimeSeconds": max(0, uptime),
                 "players": sorted(self._players),
                 "playerCount": len(self._players),
@@ -121,17 +129,26 @@ class MinecraftManager:
         cfg = self.config.get_all()
         max_mb = max(512, int(cfg.get("memoryMb", 2048)))
         min_mb = max(256, min(max_mb, int(cfg.get("minMemoryMb", max_mb // 2))))
+        software = str(cfg.get("software", "paper")).lower()
+        is_proxy = software in ("velocity", "waterfall", "bungeecord")
+        launch_mode = str(cfg.get("launchMode", "jar"))
+        args_file = str(cfg.get("argsFile", "")).strip()
         jar_file = str(cfg.get("jarFile", "server.jar")).strip() or "server.jar"
+
         cmd = ["java", f"-Xms{min_mb}M", f"-Xmx{max_mb}M"]
-        if cfg.get("useAikarFlags", True):
+        if cfg.get("useAikarFlags", True) and not is_proxy:
             cmd.extend(AIKAR_FLAGS)
         custom = str(cfg.get("customJvmFlags", "")).strip()
         if custom:
-            # Split safely without shell interpretation; allow simple JVM flags
             for token in custom.split():
                 if token.startswith("-") and all(c not in token for c in (";", "&", "|", "`", "$")):
                     cmd.append(token)
-        cmd.extend(["-jar", jar_file, "nogui"])
+        if launch_mode == "args" and args_file:
+            cmd.extend([f"@{args_file}", "nogui"])
+        else:
+            cmd.extend(["-jar", jar_file])
+            if not is_proxy:
+                cmd.append("nogui")
         return cmd
 
     def _write_eula(self) -> None:
@@ -148,10 +165,17 @@ class MinecraftManager:
                 raise RuntimeError(f"Server is currently {self._state}")
             if not self.config.get("eulaAccepted", False):
                 raise RuntimeError("You must accept the Minecraft EULA before starting the server")
+            launch_mode = self.config.get("launchMode", "jar")
+            args_file = self.config.get("argsFile", "")
             jar_name = self.config.get("jarFile", "server.jar")
-            jar_path = resolve_safe_path(self.server_dir, jar_name)
-            if not jar_path.is_file():
-                raise RuntimeError(f"Server JAR '{jar_name}' not found — install a server first")
+            if launch_mode == "args" and args_file:
+                target_path = resolve_safe_path(self.server_dir, args_file)
+                if not target_path.is_file():
+                    raise RuntimeError(f"Modloader launch file '{args_file}' not found — reinstall the server first")
+            else:
+                jar_path = resolve_safe_path(self.server_dir, jar_name)
+                if not jar_path.is_file():
+                    raise RuntimeError(f"Server JAR '{jar_name}' not found — install a server first")
 
             self._write_eula()
             cmd = self.build_startup_command()
@@ -316,10 +340,33 @@ class MinecraftManager:
             pass
         return self.get_state()
 
+    def _apply_install_result(self, result: dict[str, Any], memory_mb: int | None = None) -> None:
+        patch: dict[str, Any] = {
+            "software": result["software"],
+            "version": result.get("version", ""),
+            "loaderVersion": result.get("loaderVersion", ""),
+            "launchMode": result.get("launchMode", "jar"),
+            "jarFile": result.get("jarFile", "server.jar"),
+            "argsFile": result.get("argsFile", ""),
+            "eulaAccepted": True,
+            "installedModpack": result.get("installedModpack"),
+        }
+        if memory_mb is not None:
+            m = max(512, int(memory_mb))
+            patch["memoryMb"] = m
+            patch["minMemoryMb"] = max(512, m // 2)
+        self.config.update(patch)
+        self._write_eula()
+        # Keep proxy configs clean; only generate server.properties for MC servers
+        if result["software"] not in ("velocity", "waterfall", "bungeecord"):
+            if not (self.server_dir / "server.properties").exists():
+                write_properties(self.server_dir, {"server-port": str(self.config.get("port", 25565))})
+
     def install_async(
         self,
         software: str,
         version: str,
+        loader_version: str = "",
         memory_mb: int | None = None,
         eula_accepted: bool = True,
     ) -> dict[str, Any]:
@@ -333,7 +380,6 @@ class MinecraftManager:
             self._set_state("installing")
 
         jar_name = self.config.get("jarFile", "server.jar") or "server.jar"
-        dest_path = resolve_safe_path(self.server_dir, jar_name)
 
         def _run() -> None:
             try:
@@ -341,29 +387,115 @@ class MinecraftManager:
                     self.log(f"[INSTALL] {msg}", source="panel")
                     self.emit("install", {"status": "running", "downloaded": done, "total": total, "message": msg})
 
-                result = install_server_jar(software, version, dest_path, progress_cb=on_progress)
-                patch: dict[str, Any] = {
-                    "software": result["software"],
-                    "version": result["version"],
-                    "jarFile": result["jarFile"],
-                    "eulaAccepted": True,
-                }
-                if memory_mb is not None:
-                    m = max(512, int(memory_mb))
-                    patch["memoryMb"] = m
-                    patch["minMemoryMb"] = max(512, m // 2)
-                self.config.update(patch)
-                self._write_eula()
-                if not (self.server_dir / "server.properties").exists():
-                    write_properties(self.server_dir, {"server-port": str(self.config.get("port", 25565))})
-                size_mb = result["size"] / (1024 * 1024)
-                self.log(f"[INSTALL] Installed {result['label']} ({size_mb:.1f} MiB) -> {result['jarFile']}", source="panel")
+                result = install_server_software(
+                    software=software,
+                    version=version,
+                    server_dir=self.server_dir,
+                    jar_file=jar_name,
+                    loader_version=loader_version,
+                    progress_cb=on_progress,
+                )
+                self._apply_install_result(result, memory_mb=memory_mb)
+                self.log(f"[INSTALL] Installed {result['label']}", source="panel")
                 self.emit("install", {"status": "done", "result": result})
                 self._set_state("offline")
             except Exception as exc:
                 self.log(f"[INSTALL] Failed: {exc}", source="error")
                 self.emit("install", {"status": "error", "message": str(exc)})
                 self._set_state("offline")
+
+        threading.Thread(target=_run, daemon=True).start()
+        return self.get_state()
+
+    def install_modpack_async(
+        self,
+        provider: str,
+        project_id: str,
+        version_id: str,
+        memory_mb: int | None = None,
+        eula_accepted: bool = True,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if self._state in ("starting", "online", "stopping"):
+                raise RuntimeError("Stop the server before installing a modpack")
+            if self._state == "installing":
+                raise RuntimeError("An installation is already in progress")
+            if not eula_accepted:
+                raise RuntimeError("You must accept the Minecraft EULA to install a modpack")
+            self._set_state("installing")
+
+        cf_key = self.config.get_curseforge_key()
+
+        def _run() -> None:
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    self.log(f"[MODPACK] {msg}", source="panel")
+                    self.emit("install", {"status": "running", "downloaded": done, "total": total, "message": msg})
+
+                result = install_modpack_remote(
+                    provider=provider,
+                    project_id=project_id,
+                    version_id=version_id,
+                    server_dir=self.server_dir,
+                    curseforge_key=cf_key,
+                    progress_cb=on_progress,
+                )
+                self._apply_install_result(result, memory_mb=memory_mb)
+                mp = result.get("installedModpack") or {}
+                self.log(f"[MODPACK] Installed {mp.get('name', 'Modpack')} ({mp.get('loader', '')} {mp.get('minecraft', '')})", source="panel")
+                self.emit("install", {"status": "done", "result": result})
+                self._set_state("offline")
+            except Exception as exc:
+                self.log(f"[MODPACK] Failed: {exc}", source="error")
+                self.emit("install", {"status": "error", "message": str(exc)})
+                self._set_state("offline")
+
+        threading.Thread(target=_run, daemon=True).start()
+        return self.get_state()
+
+    def install_modpack_archive_async(
+        self,
+        archive_path: Path,
+        memory_mb: int | None = None,
+        eula_accepted: bool = True,
+    ) -> dict[str, Any]:
+        with self._lock:
+            if self._state in ("starting", "online", "stopping"):
+                archive_path.unlink(missing_ok=True)
+                raise RuntimeError("Stop the server before installing a modpack")
+            if self._state == "installing":
+                archive_path.unlink(missing_ok=True)
+                raise RuntimeError("An installation is already in progress")
+            if not eula_accepted:
+                archive_path.unlink(missing_ok=True)
+                raise RuntimeError("You must accept the Minecraft EULA to install a modpack")
+            self._set_state("installing")
+
+        cf_key = self.config.get_curseforge_key()
+
+        def _run() -> None:
+            try:
+                def on_progress(done: int, total: int, msg: str) -> None:
+                    self.log(f"[MODPACK] {msg}", source="panel")
+                    self.emit("install", {"status": "running", "downloaded": done, "total": total, "message": msg})
+
+                result = install_modpack_from_archive(
+                    archive_path=archive_path,
+                    server_dir=self.server_dir,
+                    api_key=cf_key,
+                    progress_cb=on_progress,
+                )
+                self._apply_install_result(result, memory_mb=memory_mb)
+                mp = result.get("installedModpack") or {}
+                self.log(f"[MODPACK] Installed uploaded pack {mp.get('name', 'Modpack')}", source="panel")
+                self.emit("install", {"status": "done", "result": result})
+                self._set_state("offline")
+            except Exception as exc:
+                self.log(f"[MODPACK] Upload install failed: {exc}", source="error")
+                self.emit("install", {"status": "error", "message": str(exc)})
+                self._set_state("offline")
+            finally:
+                archive_path.unlink(missing_ok=True)
 
         threading.Thread(target=_run, daemon=True).start()
         return self.get_state()

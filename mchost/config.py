@@ -19,6 +19,8 @@ DATA_DIR = Path(os.environ.get("MCHOST_DATA_DIR", str(ROOT_DIR / ".panel-data"))
 SERVER_DIR = Path(os.environ.get("MCHOST_SERVER_DIR", str(ROOT_DIR / "server-data"))).resolve()
 BACKUPS_DIR = DATA_DIR / "backups"
 BIN_DIR = DATA_DIR / "bin"
+BUILDTOOLS_DIR = DATA_DIR / "buildtools"
+TMP_DIR = DATA_DIR / "tmp"
 CONFIG_FILE = DATA_DIR / "config.json"
 SECRET_FILE = DATA_DIR / "secret.key"
 
@@ -28,6 +30,8 @@ def ensure_dirs() -> None:
     SERVER_DIR.mkdir(parents=True, exist_ok=True)
     BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
     BIN_DIR.mkdir(parents=True, exist_ok=True)
+    BUILDTOOLS_DIR.mkdir(parents=True, exist_ok=True)
+    TMP_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def _detect_default_memory_mb() -> int:
@@ -55,6 +59,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "description": "GitHub Codespaces Minecraft Server",
     "software": "paper",
     "version": "",
+    "loaderVersion": "",
+    "launchMode": "jar",
+    "argsFile": "",
     "jarFile": "server.jar",
     "memoryMb": 2048,
     "minMemoryMb": 1024,
@@ -64,6 +71,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "eulaAccepted": False,
     "port": 25565,
     "passwordHash": "",
+    "curseforgeApiKey": "",
+    "installedModpack": None,
     "schedules": [
         {
             "id": "default-save",
@@ -140,6 +149,9 @@ class ConfigStore:
         env_pw = os.environ.get("MCHOST_PASSWORD", "")
         if env_pw:
             merged["passwordHash"] = hash_password(env_pw)
+        env_cf = os.environ.get("CURSEFORGE_API_KEY", "").strip()
+        if env_cf:
+            merged["curseforgeApiKey"] = env_cf
         self._data = merged
         self._save_locked()
 
@@ -166,8 +178,16 @@ class ConfigStore:
     def public_config(self) -> dict[str, Any]:
         data = self.get_all()
         has_password = bool(data.pop("passwordHash", ""))
+        cf_key = str(data.pop("curseforgeApiKey", "") or "")
         data["authEnabled"] = has_password
+        data["curseforgeConfigured"] = bool(cf_key)
         return data
+
+    def get_curseforge_key(self) -> str:
+        return str(self.get("curseforgeApiKey", "") or "").strip()
+
+    def set_curseforge_key(self, key: str) -> None:
+        self.update({"curseforgeApiKey": key.strip()})
 
     def auth_enabled(self) -> bool:
         return bool(self.get("passwordHash", ""))

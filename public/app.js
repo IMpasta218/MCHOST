@@ -25,6 +25,12 @@
     sse: null,
     activeTab: "console",
     installOpenManual: false,
+    catalog: [],
+    swCategory: "all",
+    selectedSoftware: "paper",
+    swView: "engines",
+    mpProvider: "modrinth",
+    mpSearched: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -496,6 +502,20 @@
     $("current-pw-wrap").classList.toggle("hidden", !authOn);
     $("nav-logout-btn").classList.toggle("hidden", !authOn);
 
+    const cfOn = Boolean(c.curseforgeConfigured);
+    $("cf-status-badge").textContent = cfOn ? "Configured" : "Not set";
+    $("cf-status-badge").className = `badge ${cfOn ? "badge-success" : "badge-neutral"}`;
+    $("cf-key-banner").classList.toggle("hidden", !(state.mpProvider === "curseforge" && !cfOn));
+
+    const mpBanner = $("installed-modpack-banner");
+    if (c.installedModpack && c.installedModpack.name) {
+      const mp = c.installedModpack;
+      mpBanner.textContent = `Active Modpack: ${mp.name}${mp.version ? ` (${mp.version})` : ""} · ${mp.provider || "modpack"} · ${mp.loader || ""} ${mp.minecraft || ""} · ${mp.modsInstalled || 0} server files installed${mp.modsFailed ? ` (${mp.modsFailed} need manual download)` : ""}`;
+      mpBanner.classList.remove("hidden");
+    } else {
+      mpBanner.classList.add("hidden");
+    }
+
     if (state.codespace && state.codespace.isCodespace) {
       $("nav-env-badge").classList.remove("hidden");
     }
@@ -510,10 +530,321 @@
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
     if (tab === "files") loadFiles(state.currentPath);
+    if (tab === "software") ensureSoftwareTabLoaded();
     if (tab === "schedules") loadSchedules();
     if (tab === "backups") loadBackups();
     if (tab === "settings") loadProperties();
     if (tab === "network") refreshTunnel();
+  }
+
+  // ===== Software, Modloaders & Modpacks =====
+  async function ensureSoftwareTabLoaded() {
+    if (state.catalog.length === 0) {
+      try {
+        const data = await api("/api/setup/catalog");
+        state.catalog = data.software || [];
+        renderSoftwareCards();
+        selectSoftware(state.selectedSoftware);
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    }
+    if (state.swView === "modpacks" && !state.mpSearched) {
+      searchModpacks();
+    }
+    // Keep RAM slider max synced
+    if (state.stats && state.stats.memory) {
+      const memTotal = state.stats.memory.totalMb || 0;
+      if (memTotal >= 1536) {
+        const safeMax = Math.max(1024, Math.floor((memTotal - 1024) / 512) * 512);
+        $("sw-memory").max = String(safeMax);
+      }
+    }
+    const curMem = state.config.memoryMb || 4096;
+    $("sw-memory").value = String(curMem);
+    $("sw-memory-label").textContent = `${curMem} MB`;
+  }
+
+  function renderSoftwareCards() {
+    const grid = $("software-grid");
+    grid.innerHTML = "";
+    const filtered = state.catalog.filter((item) => state.swCategory === "all" || item.category === state.swCategory);
+    for (const item of filtered) {
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `sw-card${item.id === state.selectedSoftware ? " selected" : ""}`;
+      const head = document.createElement("div");
+      head.className = "sw-card-head";
+      const name = document.createElement("span");
+      name.className = "sw-card-name";
+      name.textContent = item.name;
+      const badge = document.createElement("span");
+      badge.className = `badge ${item.category === "modloaders" ? "badge-info" : (item.id === "paper" ? "badge-success" : (item.usesBuildTools ? "badge-warn" : "badge-neutral"))}`;
+      badge.textContent = item.badge;
+      head.append(name, badge);
+      const desc = document.createElement("div");
+      desc.className = "sw-card-desc";
+      desc.textContent = item.description;
+      card.append(head, desc);
+      card.onclick = () => selectSoftware(item.id);
+      grid.appendChild(card);
+    }
+  }
+
+  async function selectSoftware(id) {
+    state.selectedSoftware = id;
+    renderSoftwareCards();
+    const item = state.catalog.find((x) => x.id === id);
+    if (!item) return;
+    $("sw-selected-title").textContent = item.name;
+    $("sw-selected-desc").textContent = item.description;
+    $("sw-selected-badge").textContent = item.badge;
+    $("sw-buildtools-note").classList.toggle("hidden", !item.usesBuildTools);
+    $("sw-loader-wrap").classList.toggle("hidden", !item.hasLoaderVersions);
+    $("sw-eula").checked = Boolean(state.config.eulaAccepted);
+
+    const verSel = $("sw-mc-version");
+    verSel.innerHTML = `<option value="">Loading…</option>`;
+    try {
+      const data = await api(`/api/setup/versions?software=${encodeURIComponent(id)}`);
+      verSel.innerHTML = "";
+      for (const v of data.versions || []) {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = v;
+        verSel.appendChild(opt);
+      }
+      if (item.hasLoaderVersions && verSel.value) {
+        await loadLoaderVersions(id, verSel.value);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadLoaderVersions(software, mcVersion) {
+    const sel = $("sw-loader-version");
+    sel.innerHTML = `<option value="">Latest stable</option>`;
+    try {
+      const data = await api(`/api/setup/loaders?software=${encodeURIComponent(software)}&version=${encodeURIComponent(mcVersion)}`);
+      sel.innerHTML = "";
+      const list = data.loaders || [];
+      if (list.length === 0) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "Latest available";
+        sel.appendChild(opt);
+        return;
+      }
+      for (const lv of list) {
+        const opt = document.createElement("option");
+        opt.value = lv;
+        opt.textContent = lv;
+        sel.appendChild(opt);
+      }
+    } catch {
+      sel.innerHTML = `<option value="">Latest available</option>`;
+    }
+  }
+
+  function formatDownloads(n) {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+    return String(n || 0);
+  }
+
+  async function searchModpacks() {
+    const prov = state.mpProvider;
+    const container = $("mp-results");
+    $("cf-key-banner").classList.toggle("hidden", !(prov === "curseforge" && !state.config.curseforgeConfigured));
+    if (prov === "curseforge" && !state.config.curseforgeConfigured) {
+      container.innerHTML = "";
+      const msg = document.createElement("div");
+      msg.className = "card panel-card muted";
+      msg.textContent = "Enter a CurseForge API key above to browse CurseForge modpacks, or use the Upload .mrpack / .zip button.";
+      container.appendChild(msg);
+      return;
+    }
+
+    container.innerHTML = "";
+    const loading = document.createElement("div");
+    loading.className = "card panel-card muted";
+    loading.textContent = `Searching ${prov === "modrinth" ? "Modrinth" : "CurseForge"} modpacks…`;
+    container.appendChild(loading);
+
+    try {
+      const qs = new URLSearchParams({
+        provider: prov,
+        q: $("mp-query").value.trim(),
+        loader: $("mp-loader").value,
+        version: $("mp-mcver").value.trim(),
+        sort: $("mp-sort").value,
+      });
+      const data = await api(`/api/modpacks/search?${qs.toString()}`);
+      state.mpSearched = true;
+      container.innerHTML = "";
+      const results = data.results || [];
+      if (results.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card panel-card muted";
+        empty.textContent = "No modpacks matched your search.";
+        container.appendChild(empty);
+        return;
+      }
+      for (const mp of results) {
+        const card = document.createElement("div");
+        card.className = "mp-card";
+
+        const head = document.createElement("div");
+        head.className = "mp-card-head";
+        if (mp.iconUrl) {
+          const img = document.createElement("img");
+          img.className = "mp-icon";
+          img.src = mp.iconUrl;
+          img.alt = "";
+          img.loading = "lazy";
+          head.appendChild(img);
+        }
+        const meta = document.createElement("div");
+        meta.className = "mp-meta";
+        const title = document.createElement("h3");
+        title.className = "mp-title";
+        title.textContent = mp.title;
+        const author = document.createElement("div");
+        author.className = "mp-author";
+        author.textContent = `by ${mp.author || "Unknown"} · ${formatDownloads(mp.downloads)} downloads`;
+        meta.append(title, author);
+        head.appendChild(meta);
+
+        const desc = document.createElement("p");
+        desc.className = "mp-desc";
+        desc.textContent = mp.description || "";
+
+        const tags = document.createElement("div");
+        tags.className = "mp-tags";
+        for (const l of (mp.loaders || []).slice(0, 3)) {
+          const t = document.createElement("span");
+          t.className = "mp-tag";
+          t.textContent = l;
+          tags.appendChild(t);
+        }
+        for (const v of (mp.versions || []).slice(-3).reverse()) {
+          const t = document.createElement("span");
+          t.className = "mp-tag";
+          t.textContent = v;
+          tags.appendChild(t);
+        }
+
+        const foot = document.createElement("div");
+        foot.className = "mp-foot";
+        const ext = document.createElement("a");
+        ext.className = "small muted";
+        ext.textContent = mp.provider === "modrinth" ? "View on Modrinth" : "View on CurseForge";
+        ext.href = mp.url || "#";
+        ext.target = "_blank";
+        ext.rel = "noopener noreferrer";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-sm btn-primary";
+        btn.textContent = "Install…";
+        btn.onclick = () => openModpackVersionsModal(mp);
+        foot.append(ext, btn);
+
+        card.append(head, desc, tags, foot);
+        container.appendChild(card);
+      }
+    } catch (err) {
+      container.innerHTML = "";
+      const errCard = document.createElement("div");
+      errCard.className = "card panel-card muted";
+      errCard.textContent = `Search failed: ${err.message}`;
+      container.appendChild(errCard);
+    }
+  }
+
+  async function openModpackVersionsModal(mp) {
+    try {
+      const data = await api(`/api/modpacks/versions?provider=${encodeURIComponent(mp.provider)}&id=${encodeURIComponent(mp.id)}`);
+      const wrap = document.createElement("div");
+      const info = document.createElement("p");
+      info.className = "muted small";
+      info.style.margin = "0";
+      info.textContent = "Pick a version to install. MCHOST will install the required modloader, download server mods, and extract overrides automatically. Make sure the server is stopped first.";
+      const eulaLbl = document.createElement("label");
+      eulaLbl.className = "checkbox-label";
+      const eulaCb = document.createElement("input");
+      eulaCb.type = "checkbox";
+      eulaCb.checked = Boolean(state.config.eulaAccepted);
+      const eulaTxt = document.createElement("span");
+      eulaTxt.textContent = "I accept the Minecraft EULA";
+      eulaLbl.append(eulaCb, eulaTxt);
+
+      const list = document.createElement("div");
+      list.className = "version-list";
+
+      const closeModal = () => { $("dialog-modal").classList.add("hidden"); };
+
+      for (const v of (data.versions || []).slice(0, 25)) {
+        const row = document.createElement("div");
+        row.className = "version-row";
+        const rmeta = document.createElement("div");
+        rmeta.className = "version-row-meta";
+        const rtitle = document.createElement("div");
+        rtitle.className = "version-row-title";
+        rtitle.textContent = v.name || v.versionNumber;
+        const rsub = document.createElement("div");
+        rsub.className = "version-row-sub";
+        const parts = [];
+        if (v.loaders && v.loaders.length) parts.push(v.loaders.join(", "));
+        if (v.gameVersions && v.gameVersions.length) parts.push(`MC ${v.gameVersions.slice(0, 3).join(", ")}`);
+        if (v.hasServerPack) parts.push("Official Server Pack");
+        rsub.textContent = parts.join(" · ");
+        rmeta.append(rtitle, rsub);
+
+        const ibtn = document.createElement("button");
+        ibtn.type = "button";
+        ibtn.className = "btn btn-sm btn-success";
+        ibtn.textContent = "Install";
+        ibtn.onclick = async () => {
+          if (!eulaCb.checked) {
+            toast("Please accept the Minecraft EULA first", "warn");
+            return;
+          }
+          try {
+            const res = await api("/api/modpacks/install", {
+              method: "POST",
+              body: {
+                provider: mp.provider,
+                projectId: mp.id,
+                versionId: v.id,
+                memoryMb: parseInt($("sw-memory").value, 10) || state.config.memoryMb || 4096,
+                eulaAccepted: true,
+              },
+            });
+            state.server = res.server;
+            renderStatus();
+            closeModal();
+            switchTab("console");
+            toast(`Installing ${mp.title}… watch progress in the console!`, "info");
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        };
+        row.append(rmeta, ibtn);
+        list.appendChild(row);
+      }
+
+      wrap.append(info, eulaLbl, list);
+      openDialog({
+        title: `Install ${mp.title}`,
+        bodyEl: wrap,
+        okLabel: "Close",
+        okClass: "btn-neutral",
+        onConfirm: async () => false,
+      });
+    } catch (err) {
+      toast(err.message, "error");
+    }
   }
 
   // ===== Setup / Versions =====
@@ -1128,9 +1459,139 @@
     });
 
     $("btn-open-reinstall").addEventListener("click", () => {
-      state.installOpenManual = true;
-      switchTab("console");
-      renderStatus();
+      switchTab("software");
+    });
+
+    $("btn-browse-modpacks").addEventListener("click", () => {
+      switchTab("software");
+      document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.swview === "modpacks"));
+      state.swView = "modpacks";
+      $("swview-engines").classList.add("hidden");
+      $("swview-modpacks").classList.remove("hidden");
+      ensureSoftwareTabLoaded();
+    });
+
+    // Software & Modpacks subview switcher
+    document.querySelectorAll(".subtab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const view = btn.dataset.swview;
+        state.swView = view;
+        document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.swview === view));
+        $("swview-engines").classList.toggle("hidden", view !== "engines");
+        $("swview-modpacks").classList.toggle("hidden", view !== "modpacks");
+        if (view === "modpacks" && !state.mpSearched) searchModpacks();
+      });
+    });
+
+    // Category filter pills
+    document.querySelectorAll(".pill-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.swCategory = btn.dataset.swcat;
+        document.querySelectorAll(".pill-btn").forEach((b) => b.classList.toggle("active", b.dataset.swcat === state.swCategory));
+        renderSoftwareCards();
+      });
+    });
+
+    $("sw-mc-version").addEventListener("change", (e) => {
+      const item = state.catalog.find((x) => x.id === state.selectedSoftware);
+      if (item && item.hasLoaderVersions && e.target.value) {
+        loadLoaderVersions(item.id, e.target.value);
+      }
+    });
+
+    $("sw-memory").addEventListener("input", (e) => {
+      $("sw-memory-label").textContent = `${e.target.value} MB`;
+    });
+
+    $("sw-install-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!$("sw-eula").checked) {
+        toast("Please accept the Minecraft EULA first", "warn");
+        return;
+      }
+      const item = state.catalog.find((x) => x.id === state.selectedSoftware);
+      try {
+        const res = await api("/api/setup/install", {
+          method: "POST",
+          body: {
+            software: state.selectedSoftware,
+            version: $("sw-mc-version").value,
+            loaderVersion: item && item.hasLoaderVersions ? $("sw-loader-version").value : "",
+            memoryMb: parseInt($("sw-memory").value, 10),
+            eulaAccepted: true,
+          },
+        });
+        state.server = res.server;
+        renderStatus();
+        switchTab("console");
+        toast(`Installing ${item ? item.name : state.selectedSoftware} — watch progress in the console!`, "info");
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+
+    // Modpack provider switch
+    document.querySelectorAll(".provider-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.mpProvider = btn.dataset.provider;
+        document.querySelectorAll(".provider-btn").forEach((b) => b.classList.toggle("active", b.dataset.provider === state.mpProvider));
+        searchModpacks();
+      });
+    });
+
+    $("mp-search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      searchModpacks();
+    });
+
+    // Modpack local upload (.mrpack or .zip)
+    $("modpack-upload-input").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      confirmModal({
+        title: `Install "${file.name}"`,
+        message: "This will extract/install the uploaded modpack (.mrpack, CurseForge manifest .zip, or server pack .zip) into server-data/. Make sure you accept the Minecraft EULA and the server is stopped.",
+        okLabel: "Accept EULA & Install",
+        okClass: "btn-primary",
+        onConfirm: async () => {
+          const mem = parseInt($("sw-memory").value, 10) || state.config.memoryMb || 4096;
+          const qs = new URLSearchParams({ filename: file.name, memoryMb: String(mem), eulaAccepted: "true" });
+          await api(`/api/modpacks/upload?${qs.toString()}`, {
+            method: "PUT",
+            body: file,
+            headers: { "Content-Type": "application/octet-stream" },
+          });
+          switchTab("console");
+          toast("Uploaded modpack — installing now! Watch the console.", "info");
+        },
+      });
+    });
+
+    // CurseForge API key save (inline & Settings)
+    const saveCfKey = async (key) => {
+      const res = await api("/api/settings/curseforge-key", { method: "POST", body: { apiKey: key } });
+      state.config.curseforgeConfigured = res.curseforgeConfigured;
+      renderConfig();
+      toast(res.curseforgeConfigured ? "CurseForge API key saved" : "CurseForge API key cleared", "success");
+    };
+    $("btn-cf-key-inline-save").addEventListener("click", async () => {
+      try {
+        await saveCfKey($("cf-key-inline-input").value.trim());
+        $("cf-key-inline-input").value = "";
+        if (state.mpProvider === "curseforge") searchModpacks();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $("cf-key-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        await saveCfKey($("cf-key-settings-input").value.trim());
+        $("cf-key-settings-input").value = "";
+      } catch (err) {
+        toast(err.message, "error");
+      }
     });
 
     // Console controls

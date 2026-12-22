@@ -19,8 +19,14 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .config import BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, ConfigStore, ensure_dirs
-from .downloaders import list_versions
+from .config import BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
+from .downloaders import SOFTWARE_CATALOG, list_loader_versions, list_versions
+from .modpacks import (
+    list_curseforge_versions,
+    list_modrinth_versions,
+    search_curseforge,
+    search_modrinth,
+)
 from .files import (
     FileError,
     create_backup,
@@ -166,7 +172,8 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'",
+            "img-src 'self' data: https://cdn.modrinth.com https://media.forgecdn.net https://avatars.githubusercontent.com; "
+            "connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'",
         )
 
     def _send_json(self, payload: Any, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
@@ -380,9 +387,52 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"logs": self.ctx.mc.get_logs(limit)})
                 return
 
+            if path == "/api/setup/catalog":
+                self._send_json({"software": SOFTWARE_CATALOG})
+                return
+
             if path == "/api/setup/versions":
                 sw = qparam("software", "paper")
                 self._send_json(list_versions(sw))
+                return
+
+            if path == "/api/setup/loaders":
+                sw = qparam("software", "fabric")
+                ver = qparam("version", "")
+                self._send_json(list_loader_versions(sw, ver))
+                return
+
+            if path == "/api/modpacks/search":
+                provider = qparam("provider", "modrinth").lower().strip()
+                q = qparam("q", "")
+                loader = qparam("loader", "")
+                mc_ver = qparam("version", "")
+                sort = qparam("sort", "downloads")
+                if provider == "modrinth":
+                    self._send_json(search_modrinth(query=q, loader=loader, mc_version=mc_ver, sort=sort))
+                elif provider == "curseforge":
+                    self._send_json(
+                        search_curseforge(
+                            api_key=self.ctx.config.get_curseforge_key(),
+                            query=q,
+                            loader=loader,
+                            mc_version=mc_ver,
+                            sort=sort,
+                        )
+                    )
+                else:
+                    raise ValueError(f"Unknown modpack provider: {provider}")
+                return
+
+            if path == "/api/modpacks/versions":
+                provider = qparam("provider", "modrinth").lower().strip()
+                pid = qparam("id", "")
+                if provider == "modrinth":
+                    self._send_json(list_modrinth_versions(pid))
+                elif provider == "curseforge":
+                    self._send_json(list_curseforge_versions(self.ctx.config.get_curseforge_key(), pid))
+                else:
+                    raise ValueError(f"Unknown modpack provider: {provider}")
                 return
 
             if path == "/api/files":
@@ -500,15 +550,41 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             if path == "/api/setup/install":
                 sw = str(body.get("software", "paper"))
                 ver = str(body.get("version", "")).strip()
+                loader_ver = str(body.get("loaderVersion", "")).strip()
                 mem = body.get("memoryMb")
                 eula = bool(body.get("eulaAccepted", False))
                 state = self.ctx.mc.install_async(
                     software=sw,
                     version=ver,
+                    loader_version=loader_ver,
                     memory_mb=int(mem) if mem is not None else None,
                     eula_accepted=eula,
                 )
                 self._send_json({"server": state}, status=202)
+                return
+
+            if path == "/api/modpacks/install":
+                provider = str(body.get("provider", "modrinth")).lower().strip()
+                pid = str(body.get("projectId", "")).strip()
+                vid = str(body.get("versionId", "")).strip()
+                mem = body.get("memoryMb")
+                eula = bool(body.get("eulaAccepted", False))
+                if not vid:
+                    raise ValueError("Version ID is required")
+                state = self.ctx.mc.install_modpack_async(
+                    provider=provider,
+                    project_id=pid,
+                    version_id=vid,
+                    memory_mb=int(mem) if mem is not None else None,
+                    eula_accepted=eula,
+                )
+                self._send_json({"server": state}, status=202)
+                return
+
+            if path == "/api/settings/curseforge-key":
+                key = str(body.get("apiKey", "")).strip()
+                self.ctx.config.set_curseforge_key(key)
+                self._send_json({"curseforgeConfigured": bool(key)})
                 return
 
             if path == "/api/startup":
@@ -739,7 +815,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
 
     def do_PUT(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path != "/api/files/upload":
+        if parsed.path not in ("/api/files/upload", "/api/modpacks/upload"):
             self._send_error_json("Not found", 404)
             return
         if not self._origin_ok():
@@ -748,13 +824,34 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         qs = urllib.parse.parse_qs(parsed.query)
-        rel = (qs.get("path") or [""])[0]
         try:
             length = int(self.headers.get("Content-Length") or "0")
-            res = save_uploaded_stream(SERVER_DIR, rel, self.rfile, length)
-            self._send_json(res)
+            if parsed.path == "/api/files/upload":
+                rel = (qs.get("path") or [""])[0]
+                res = save_uploaded_stream(SERVER_DIR, rel, self.rfile, length)
+                self._send_json(res)
+                return
+
+            # /api/modpacks/upload
+            raw_name = Path((qs.get("filename") or ["modpack.zip"])[0]).name
+            if not (raw_name.lower().endswith(".mrpack") or raw_name.lower().endswith(".zip")):
+                raise FileError("Modpack file must be .mrpack or .zip", 400)
+            mem_s = (qs.get("memoryMb") or [""])[0]
+            eula = (qs.get("eulaAccepted") or ["false"])[0].lower() == "true"
+            TMP_DIR.mkdir(parents=True, exist_ok=True)
+            safe_name = f"upload-{secrets.token_hex(6)}-{raw_name}"
+            res = save_uploaded_stream(TMP_DIR, safe_name, self.rfile, length)
+            archive_path = TMP_DIR / Path(res["path"]).name
+            state = self.ctx.mc.install_modpack_archive_async(
+                archive_path=archive_path,
+                memory_mb=int(mem_s) if mem_s else None,
+                eula_accepted=eula,
+            )
+            self._send_json({"server": state}, status=202)
         except FileError as exc:
             self._send_error_json(str(exc), exc.status)
+        except (ValueError, RuntimeError) as exc:
+            self._send_error_json(str(exc), 400)
         except Exception as exc:
             self._send_error_json(f"Upload failed: {exc}", 500)
 
