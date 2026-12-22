@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCHOST Launcher — Start Codespace &amp; Minecraft Server</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-lockup">
+        <svg class="brand-icon" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M4 17.5L15.5 5l4.2 5.2L28 8l-5.8 9.2L17 15.6 11.4 27 9.6 19.6 4 17.5Z" fill="#0ea5e9"/>
+          <path d="M15.5 5l4.2 5.2L17 15.6l-3.4-3.8L15.5 5Z" fill="#7dd3fc"/>
+        </svg>
+        <span class="brand-name">MCHOST</span>
+        <span class="pill-tag">Launcher</span>
+      </div>
+      <div class="topbar-links">
+        <a id="repo-link" href="https://github.com/IMpasta218/MCHOST" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container main">
+    <section class="hero card">
+      <div class="hero-top">
+        <span id="cs-status-pill" class="status-pill idle">
+          <span class="status-dot"></span>
+          <span id="cs-status-text">Ready to launch</span>
+        </span>
+        <span id="cs-timer" class="mono muted small hidden">0s</span>
+      </div>
+
+      <h1>Start Your Codespace &amp; Minecraft Server</h1>
+      <p class="hero-desc">
+        This public launcher stays online even when your GitHub Codespace is stopped. Click below to wake the Codespace, boot the Pterodactyl-style MCHOST panel, and auto-start your Minecraft server.
+      </p>
+
+      <div class="hero-actions">
+        <button id="btn-start-all" class="btn btn-success btn-lg">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          <span id="btn-start-label">Start Codespace &amp; Server</span>
+        </button>
+        <a id="btn-open-panel" class="btn btn-primary btn-lg hidden" href="#" target="_blank" rel="noopener noreferrer">
+          Open MCHOST Panel →
+        </a>
+        <a id="btn-open-github" class="btn btn-neutral btn-lg" href="https://codespaces.new/IMpasta218/MCHOST" target="_blank" rel="noopener noreferrer">
+          Create / Open on GitHub
+        </a>
+      </div>
+
+      <div id="launcher-log" class="mini-log hidden" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card config-card">
+      <div class="card-head">
+        <div>
+          <h2>Direct Start Setup (GitHub API)</h2>
+          <p class="muted small">Connect your own Codespace once so the button above wakes it directly without opening GitHub first. Your token is stored <strong>only in this browser's localStorage</strong> and only ever sent to <code>api.github.com</code>.</p>
+        </div>
+        <span id="token-badge" class="badge badge-neutral">No token saved</span>
+      </div>
+
+      <div class="config-grid">
+        <div>
+          <label class="field-label" for="input-repo">Repository (owner/repo)</label>
+          <input id="input-repo" class="input mono" type="text" value="IMpasta218/MCHOST" placeholder="owner/repo" />
+        </div>
+        <div>
+          <label class="field-label" for="input-token">GitHub Token (<code>codespace</code> scope)</label>
+          <input id="input-token" class="input mono" type="password" placeholder="ghp_… or github_pat_…" autocomplete="off" />
+        </div>
+        <div>
+          <label class="field-label" for="input-codespace">Codespace Name</label>
+          <div class="inline-row">
+            <select id="select-codespace" class="input mono hidden"></select>
+            <input id="input-codespace" class="input mono" type="text" placeholder="e.g. fluffy-space-barnacle-xxxx" />
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="input-port">Panel Port</label>
+          <input id="input-port" class="input mono" type="number" min="1024" max="65535" value="8080" />
+        </div>
+      </div>
+
+      <div class="config-actions">
+        <label class="checkbox-label">
+          <input id="chk-auto-open" type="checkbox" checked />
+          <span>Automatically open panel with <code>?autostart=1</code> when ready</span>
+        </label>
+        <div class="btn-row">
+          <button id="btn-detect" type="button" class="btn btn-neutral">Find My Codespaces</button>
+          <button id="btn-save-cfg" type="button" class="btn btn-primary">Save in Browser</button>
+          <button id="btn-clear-cfg" type="button" class="btn btn-danger">Clear Token</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="steps-grid">
+      <div class="card step-card">
+        <span class="step-num">1</span>
+        <h3>Create Your Codespace</h3>
+        <p class="muted small">Click <strong>Create / Open on GitHub</strong> once to create a Codespace on <code>IMpasta218/MCHOST</code>. MCHOST installs zero deps and opens on public port <code>8080</code> with an auto-generated password.</p>
+      </div>
+      <div class="card step-card">
+        <span class="step-num">2</span>
+        <h3>Enable Auto-Start</h3>
+        <p class="muted small">Inside MCHOST, install your server (Paper, Purpur, Fabric, Forge, NeoForge, or Modrinth/CurseForge modpack), accept the EULA, and enable <strong>Auto-start Minecraft server when Codespace boots</strong> under Startup.</p>
+      </div>
+      <div class="card step-card">
+        <span class="step-num">3</span>
+        <h3>Share With Friends</h3>
+        <p class="muted small">Because Codespaces only forwards HTTP/HTTPS natively, enable <strong>playit.gg</strong> under the panel's <strong>Network</strong> tab to give friends a real public Minecraft address.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container footer">
+    <span>MCHOST Public Launcher · Static GitHub Pages site</span>
+    <span class="muted">Never commit GitHub tokens into public repositories.</span>
+  </footer>
+
+  <script src="./launcher.js"></script>
+</body>
+</html>

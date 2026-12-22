@@ -11,11 +11,11 @@
     "8080": {
       "label": "MCHOST Panel",
       "onAutoForward": "openPreview",
-      "visibility": "private"
+      "visibility": "public"
     }
   },
   "postCreateCommand": "chmod +x scripts/start.sh",
-  "postStartCommand": "nohup bash scripts/start.sh > /tmp/mchost-panel.log 2>&1 &",
+  "postStartCommand": "nohup bash scripts/start.sh > /tmp/mchost-panel.log 2>&1 & echo '[MCHOST] Panel starting on port 8080 (public). Logs/password: cat /tmp/mchost-panel.log'",
   "customizations": {
     "vscode": {
       "settings": {

@@ -602,6 +602,10 @@
               <span>Auto-restart on unexpected crash (max 3x in 2 min)</span>
             </label>
             <label class="checkbox-label">
+              <input id="st-autostart-boot" type="checkbox" />
+              <span>Auto-start Minecraft server when Codespace boots</span>
+            </label>
+            <label class="checkbox-label">
               <input id="st-eula" type="checkbox" />
               <span>Minecraft EULA Accepted</span>
             </label>
@@ -659,7 +663,7 @@
             <h2>Panel Access Password</h2>
             <span id="auth-status-badge" class="badge badge-warn">Disabled</span>
           </div>
-          <p class="muted small">Codespaces keeps port 8080 private to your GitHub account by default. Set a password if you ever make the port public.</p>
+          <p class="muted small">Port 8080 is forwarded <strong>publicly</strong> in GitHub Codespaces, so MCHOST auto-generates a password on first boot (saved in <code>.panel-data/ADMIN_PASSWORD.txt</code>) unless you set <code>MCHOST_PASSWORD</code> as a Codespaces Secret.</p>
           <form id="password-form" class="mt">
             <div id="current-pw-wrap" class="hidden">
               <label class="field-label" for="pw-current">Current Password</label>

@@ -44,12 +44,21 @@ Or run on a custom port with a password:
 MCHOST_PORT=8080 MCHOST_PASSWORD="your-strong-password" bash scripts/start.sh
 ```
 
+## Public Panel & Always-On Start Launcher
+
+- **Public Panel (port `8080`):** `.devcontainer/devcontainer.json` forwards port `8080` with `"visibility": "public"`. To prevent strangers from controlling your server, MCHOST **automatically generates a strong password on first boot** inside GitHub Codespaces and saves it to `.panel-data/ADMIN_PASSWORD.txt` (or set `MCHOST_PASSWORD` as a **GitHub Codespaces Secret** to choose your own).
+- **Always-On Launcher (`docs/` → GitHub Pages):** Because the panel inside a Codespace goes offline whenever the Codespace stops, `docs/` contains a static launcher page with a **Start Codespace & Server** button that stays online 24/7 via `.github/workflows/pages.yml`.
+  - **Without a token:** Opens/creates your Codespace directly on GitHub.
+  - **With your own `codespace`-scoped GitHub token (stored only in your browser's `localStorage`, never committed):** Starts the Codespace directly via `api.github.com`, waits for it to come online, and opens the panel with `?autostart=1` to launch Minecraft automatically.
+  - You can also enable **Auto-start Minecraft server when Codespace boots** under **Startup** (or set `MCHOST_AUTOSTART_MC=1`).
+  - *Note:* On GitHub Free, GitHub Pages requires the repository to be **public** (Settings → General → Danger Zone → Change visibility, then enable Settings → Pages → Source: **GitHub Actions**).
+
 ## Important Limitations on GitHub Codespaces
 
 - **No direct raw TCP port forwarding:** GitHub Codespaces port forwarding only exposes HTTP/HTTPS web URLs (`*.app.github.dev`), so friends cannot join `25565` directly through Codespaces. You need a tunnel like **playit.gg** (included in the Network tab).
 - **Idle timeouts & ephemeral usage:** Codespaces automatically stop after inactivity (30 minutes default, configurable up to 4 hours) and free accounts have limited monthly core-hours. Always save/back up your world regularly.
 - **Terms of Service:** GitHub Codespaces is intended for development, testing, and short-lived demos — do not use it as a permanent always-on production game host.
-- **Keep port 8080 Private:** By default, port `8080` is private to your GitHub account. If you ever switch it to Public, enable a **Panel Access Password** under **Settings**.
+- **Never commit GitHub tokens:** Always keep your `MCHOST_PASSWORD` in Codespaces Secrets and any personal `codespace` token strictly in your browser.
 
 ## Architecture
 

@@ -489,6 +489,7 @@
     $("st-flags").value = c.customJvmFlags || "";
     $("st-aikar").checked = Boolean(c.useAikarFlags);
     $("st-autorestart").checked = Boolean(c.autoRestart);
+    $("st-autostart-boot").checked = Boolean(c.autoStartOnBoot);
     $("st-eula").checked = Boolean(c.eulaAccepted);
 
     if (c.memoryMb) {
@@ -1369,6 +1370,21 @@
       renderAllLogs();
       connectSSE();
       loadVersions($("setup-software").value);
+      // Support direct launcher redirect: ?autostart=1 starts Minecraft automatically
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("autostart") === "1") {
+        window.history.replaceState({}, "", window.location.pathname);
+        if (state.server.jarInstalled && (state.server.state === "offline" || state.server.state === "crashed")) {
+          try {
+            const res = await api("/api/power", { method: "POST", body: { action: "start" } });
+            state.server = res.server;
+            renderStatus();
+            toast("Auto-starting Minecraft server…", "success");
+          } catch (err) {
+            toast(`Auto-start skipped: ${err.message}`, "warn");
+          }
+        }
+      }
     } catch (err) {
       toast(err.message || "Failed to initialize panel", "error");
     }
@@ -1802,6 +1818,7 @@
             customJvmFlags: $("st-flags").value,
             useAikarFlags: $("st-aikar").checked,
             autoRestart: $("st-autorestart").checked,
+            autoStartOnBoot: $("st-autostart-boot").checked,
             eulaAccepted: $("st-eula").checked,
           },
         });

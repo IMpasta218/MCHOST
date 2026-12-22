@@ -19,7 +19,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from .config import BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
+from .config import ADMIN_PASSWORD_FILE, BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
 from .downloaders import SOFTWARE_CATALOG, list_loader_versions, list_versions
 from .modpacks import (
     list_curseforge_versions,
@@ -147,6 +147,18 @@ class PanelContext:
     def start_background(self) -> None:
         self._stats_thread.start()
         self.scheduler.start()
+        if self.config.get("autoStartOnBoot", False):
+            st = self.mc.get_state()
+            if st.get("jarInstalled") and self.config.get("eulaAccepted", False):
+                def _boot_mc() -> None:
+                    time.sleep(1.0)
+                    try:
+                        self.mc.log("[MCHOST] Auto-start on boot enabled — launching Minecraft server...", source="panel")
+                        self.mc.start()
+                    except Exception as exc:
+                        self.mc.log(f"[MCHOST] Auto-start failed: {exc}", source="error")
+
+                threading.Thread(target=_boot_mc, daemon=True).start()
 
     def shutdown(self) -> None:
         self._stats_stop.set()
@@ -614,6 +626,8 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                     patch["customJvmFlags"] = str(body["customJvmFlags"]).strip()[:400]
                 if "autoRestart" in body:
                     patch["autoRestart"] = bool(body["autoRestart"])
+                if "autoStartOnBoot" in body:
+                    patch["autoStartOnBoot"] = bool(body["autoStartOnBoot"])
                 if "eulaAccepted" in body:
                     patch["eulaAccepted"] = bool(body["eulaAccepted"])
                 if "port" in body:
@@ -889,7 +903,9 @@ def main() -> None:
     print(f"  Local URL : http://127.0.0.1:{port}", flush=True)
     if cs_name and cs_domain:
         print(f"  Codespace : https://{cs_name}-{port}.{cs_domain}", flush=True)
-    print(f"  Auth      : {'Password enabled' if ctx.config.auth_enabled() else 'Disabled (Codespaces private port)'}", flush=True)
+    print(f"  Auth      : {'Password enabled' if ctx.config.auth_enabled() else 'Disabled (local mode)'}", flush=True)
+    if cs_name and ADMIN_PASSWORD_FILE.is_file() and not os.environ.get("MCHOST_PASSWORD"):
+        print(f"  Password  : Generated on first boot — see {ADMIN_PASSWORD_FILE}", flush=True)
     print("============================================================", flush=True)
 
     try:

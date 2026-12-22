@@ -21,6 +21,7 @@ BACKUPS_DIR = DATA_DIR / "backups"
 BIN_DIR = DATA_DIR / "bin"
 BUILDTOOLS_DIR = DATA_DIR / "buildtools"
 TMP_DIR = DATA_DIR / "tmp"
+ADMIN_PASSWORD_FILE = DATA_DIR / "ADMIN_PASSWORD.txt"
 CONFIG_FILE = DATA_DIR / "config.json"
 SECRET_FILE = DATA_DIR / "secret.key"
 
@@ -68,6 +69,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "useAikarFlags": True,
     "customJvmFlags": "",
     "autoRestart": False,
+    "autoStartOnBoot": False,
     "eulaAccepted": False,
     "port": 25565,
     "passwordHash": "",
@@ -149,6 +151,21 @@ class ConfigStore:
         env_pw = os.environ.get("MCHOST_PASSWORD", "")
         if env_pw:
             merged["passwordHash"] = hash_password(env_pw)
+        elif not merged.get("passwordHash") and os.environ.get("CODESPACE_NAME"):
+            # Port 8080 is forwarded publicly in Codespaces — protect it automatically on first boot
+            generated = secrets.token_urlsafe(12)
+            merged["passwordHash"] = hash_password(generated)
+            try:
+                ADMIN_PASSWORD_FILE.write_text(
+                    f"{generated}\n",
+                    encoding="utf-8",
+                )
+                os.chmod(ADMIN_PASSWORD_FILE, 0o600)
+            except OSError:
+                pass
+        env_autostart = os.environ.get("MCHOST_AUTOSTART_MC", "").strip().lower()
+        if env_autostart in ("1", "true", "yes"):
+            merged["autoStartOnBoot"] = True
         env_cf = os.environ.get("CURSEFORGE_API_KEY", "").strip()
         if env_cf:
             merged["curseforgeApiKey"] = env_cf
