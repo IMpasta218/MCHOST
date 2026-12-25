@@ -74,6 +74,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "port": 25565,
     "passwordHash": "",
     "curseforgeApiKey": "",
+    "githubBackupRepo": "",
+    "githubBackupToken": "",
     "installedModpack": None,
     "schedules": [
         {
@@ -169,6 +171,12 @@ class ConfigStore:
         env_cf = os.environ.get("CURSEFORGE_API_KEY", "").strip()
         if env_cf:
             merged["curseforgeApiKey"] = env_cf
+        env_gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+        if env_gh_repo and not merged.get("githubBackupRepo"):
+            merged["githubBackupRepo"] = env_gh_repo
+        env_gh_tok = os.environ.get("MCHOST_GITHUB_TOKEN", "").strip()
+        if env_gh_tok:
+            merged["githubBackupToken"] = env_gh_tok
         self._data = merged
         self._save_locked()
 
@@ -196,9 +204,21 @@ class ConfigStore:
         data = self.get_all()
         has_password = bool(data.pop("passwordHash", ""))
         cf_key = str(data.pop("curseforgeApiKey", "") or "")
+        gh_tok = str(data.pop("githubBackupToken", "") or "") or os.environ.get("GITHUB_TOKEN", "")
         data["authEnabled"] = has_password
         data["curseforgeConfigured"] = bool(cf_key)
+        data["githubBackupConfigured"] = bool(gh_tok)
         return data
+
+    def get_github_backup_token(self) -> str:
+        saved = str(self.get("githubBackupToken", "") or "").strip()
+        return saved or os.environ.get("GITHUB_TOKEN", "").strip()
+
+    def set_github_backup_settings(self, repo: str, token: str | None = None) -> None:
+        patch: dict[str, Any] = {"githubBackupRepo": repo.strip()}
+        if token is not None:
+            patch["githubBackupToken"] = token.strip()
+        self.update(patch)
 
     def get_curseforge_key(self) -> str:
         return str(self.get("curseforgeApiKey", "") or "").strip()

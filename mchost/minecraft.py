@@ -11,9 +11,9 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from .config import ConfigStore
+from .config import BACKUPS_DIR, ConfigStore
 from .downloaders import install_server_software
-from .files import resolve_safe_path
+from .files import create_backup, resolve_safe_path, wipe_server_dir
 from .modpacks import install_modpack_from_archive, install_modpack_remote
 from .properties import write_properties
 
@@ -369,6 +369,8 @@ class MinecraftManager:
         loader_version: str = "",
         memory_mb: int | None = None,
         eula_accepted: bool = True,
+        wipe_first: bool = False,
+        backup_first: bool = False,
     ) -> dict[str, Any]:
         with self._lock:
             if self._state in ("starting", "online", "stopping"):
@@ -379,10 +381,22 @@ class MinecraftManager:
                 raise RuntimeError("You must accept the Minecraft EULA to install")
             self._set_state("installing")
 
-        jar_name = self.config.get("jarFile", "server.jar") or "server.jar"
+        jar_name = "server.jar" if wipe_first else (self.config.get("jarFile", "server.jar") or "server.jar")
 
         def _run() -> None:
             try:
+                if wipe_first and self.server_dir.exists() and any(self.server_dir.iterdir()):
+                    if backup_first:
+                        self.log("[INSTALL] Creating safety backup before wiping server...", source="panel")
+                        meta = create_backup(self.server_dir, BACKUPS_DIR, name=f"pre-wipe-{self.config.get('software', 'server')}")
+                        backups = self.config.get("backups", [])
+                        backups.insert(0, meta)
+                        self.config.update({"backups": backups})
+                        self.log(f"[INSTALL] Safety backup saved: {meta['filename']}", source="panel")
+                    self.log("[INSTALL] Wiping server-data/ for fresh install...", source="panel")
+                    wipe_server_dir(self.server_dir)
+                    self._detected_version = ""
+
                 def on_progress(done: int, total: int, msg: str) -> None:
                     self.log(f"[INSTALL] {msg}", source="panel")
                     self.emit("install", {"status": "running", "downloaded": done, "total": total, "message": msg})

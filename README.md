@@ -19,7 +19,8 @@ A lightweight, **Pterodactyl-style web control panel** built specifically for ru
   - Upload any local **`.mrpack`**, CurseForge **`manifest.json` `.zip`**, or pre-built **server pack `.zip`** directly without needing any API key.
 - **File Manager** — Sandboxed browser for `server-data/` with built-in code editor (`Ctrl+S`), drag-and-drop uploads, new file/folder, rename, download, and delete.
 - **Schedules** — Recurring interval tasks (`save-all`, console command, backup, or restart).
-- **Backups** — Compressed `.tar.gz` snapshots stored in `.panel-data/backups/` with safe validated restore, download, and delete.
+- **Backups (Local + GitHub Releases)** — Compressed `.tar.gz` snapshots stored in `.panel-data/backups/` with safe validated restore, download, and delete, **plus** one-click **GitHub Releases backups** (up to 2 GB per archive — use a **private** repo like `owner/mc-backups` so player/world data stays private!).
+- **Persistent Software Picker & Wipe/Rebuild** — The Console's Software Picker stays accessible even after installation (collapsible), letting you switch software, or wipe `server-data/` (with optional automatic backup first) and create a brand-new server anytime.
 - **Network & Tunnel** — Built-in optional **playit.gg** tunnel agent installer/controller so players outside Codespaces can actually join your server.
 - **Startup** — Interactive JVM command preview, memory allocation sliders/inputs, Aikar's G1GC flags toggle, custom JVM flags, auto-restart on crash, and EULA tracking.
 - **Settings** — Visual + raw `server.properties` editor, quick player actions (`op`, `deop`, `whitelist`, `kick`, `ban`), optional panel password protection, and typed-confirmation Danger Zone resets.

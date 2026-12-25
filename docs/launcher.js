@@ -49,10 +49,11 @@
         ram: Number(parsed.ram) || 4096,
         includeInstall: parsed.includeInstall !== false,
         autoStart: parsed.autoStart !== false,
+        wipe: Boolean(parsed.wipe),
         eula: Boolean(parsed.eula),
       };
     } catch {
-      return { software: "paper", version: "1.21.4", customVersion: "", loaderVersion: "", ram: 4096, includeInstall: true, autoStart: true, eula: false };
+      return { software: "paper", version: "1.21.4", customVersion: "", loaderVersion: "", ram: 4096, includeInstall: true, autoStart: true, wipe: false, eula: false };
     }
   }
   function saveSwCfg() {
@@ -108,6 +109,7 @@
       params.set("ram", String(swCfg.ram || 4096));
       if (swCfg.eula) params.set("eula", "1");
       if (swCfg.autoStart) params.set("autostart", "1");
+      if (swCfg.wipe) params.set("wipe", "1");
     } else if (swCfg.autoStart) {
       params.set("autostart", "1");
     }
@@ -462,6 +464,7 @@
   $("sw-ram-range").value = String(swCfg.ram);
   $("chk-include-install").checked = swCfg.includeInstall;
   $("chk-sw-autostart").checked = swCfg.autoStart;
+  $("chk-sw-wipe").checked = swCfg.wipe;
   $("chk-sw-eula").checked = swCfg.eula;
 
   renderSoftwareGrid();
@@ -487,6 +490,7 @@
   $("sw-ram-range").addEventListener("input", (e) => { swCfg.ram = parseInt(e.target.value, 10) || 4096; saveSwCfg(); });
   $("chk-include-install").addEventListener("change", (e) => { swCfg.includeInstall = e.target.checked; saveSwCfg(); });
   $("chk-sw-autostart").addEventListener("change", (e) => { swCfg.autoStart = e.target.checked; saveSwCfg(); });
+  $("chk-sw-wipe").addEventListener("change", (e) => { swCfg.wipe = e.target.checked; saveSwCfg(); });
   $("chk-sw-eula").addEventListener("change", (e) => { swCfg.eula = e.target.checked; saveSwCfg(); });
 
   $("btn-copy-install-link").addEventListener("click", async () => {
