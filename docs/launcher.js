@@ -2,22 +2,62 @@
   "use strict";
 
   const STORAGE_KEY = "mchost_launcher_cfg_v1";
+  const SW_STORAGE_KEY = "mchost_launcher_sw_v1";
   const $ = (id) => document.getElementById(id);
+
+  const SOFTWARE_CATALOG = [
+    { id: "paper", name: "Paper", category: "plugins", tag: "Recommended", tagCls: "rec", desc: "Fast Spigot/Bukkit fork for plugins.", hasLoader: false, buildTools: false },
+    { id: "purpur", name: "Purpur", category: "plugins", tag: "Plugins", tagCls: "", desc: "Paper fork with extra gameplay tweaks.", hasLoader: false, buildTools: false },
+    { id: "pufferfish", name: "Pufferfish", category: "plugins", tag: "Performance", tagCls: "", desc: "Optimized Paper fork for more players.", hasLoader: false, buildTools: false },
+    { id: "folia", name: "Folia", category: "plugins", tag: "Multithread", tagCls: "", desc: "Regionized multithreaded Paper server.", hasLoader: false, buildTools: false },
+    { id: "spigot", name: "Spigot", category: "plugins", tag: "BuildTools", tagCls: "warn", desc: "Classic Bukkit fork built from source.", hasLoader: false, buildTools: true },
+    { id: "craftbukkit", name: "CraftBukkit", category: "plugins", tag: "BuildTools", tagCls: "warn", desc: "Original Bukkit built via BuildTools.", hasLoader: false, buildTools: true },
+    { id: "fabric", name: "Fabric", category: "modloaders", tag: "Mods", tagCls: "mod", desc: "Lightweight modern modloader.", hasLoader: true, buildTools: false },
+    { id: "quilt", name: "Quilt", category: "modloaders", tag: "Mods", tagCls: "mod", desc: "Modern Fabric-compatible modloader.", hasLoader: true, buildTools: false },
+    { id: "neoforge", name: "NeoForge", category: "modloaders", tag: "Mods", tagCls: "mod", desc: "Next-gen Forge for MC 1.20.2+.", hasLoader: true, buildTools: false },
+    { id: "forge", name: "Forge", category: "modloaders", tag: "Mods", tagCls: "mod", desc: "Classic modloader for legacy & modern.", hasLoader: true, buildTools: false },
+    { id: "velocity", name: "Velocity", category: "proxies", tag: "Proxy", tagCls: "", desc: "Modern, fast proxy by PaperMC.", hasLoader: false, buildTools: false },
+    { id: "bungeecord", name: "BungeeCord", category: "proxies", tag: "Proxy", tagCls: "", desc: "Classic SpigotMC network proxy.", hasLoader: false, buildTools: false },
+    { id: "waterfall", name: "Waterfall", category: "proxies", tag: "Legacy", tagCls: "", desc: "Legacy BungeeCord fork (archived).", hasLoader: false, buildTools: false },
+    { id: "vanilla", name: "Vanilla", category: "vanilla", tag: "Official", tagCls: "", desc: "Unmodified Mojang Java server.", hasLoader: false, buildTools: false },
+  ];
+
+  const FALLBACK_VERSIONS = [
+    "1.21.4", "1.21.3", "1.21.1", "1.20.6", "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2",
+  ];
 
   let pollTimer = null;
   let elapsedTimer = null;
   let startedAt = 0;
+  let activeCategory = "all";
+  let swCfg = loadSwCfg();
 
   function loadCfg() {
-    try {
-      return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-    } catch {
-      return {};
-    }
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
   }
-
   function saveCfg(cfg) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
+  }
+  function loadSwCfg() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SW_STORAGE_KEY) || "{}");
+      return {
+        software: parsed.software || "paper",
+        version: parsed.version || "1.21.4",
+        customVersion: parsed.customVersion || "",
+        loaderVersion: parsed.loaderVersion || "",
+        ram: Number(parsed.ram) || 4096,
+        includeInstall: parsed.includeInstall !== false,
+        autoStart: parsed.autoStart !== false,
+        eula: Boolean(parsed.eula),
+      };
+    } catch {
+      return { software: "paper", version: "1.21.4", customVersion: "", loaderVersion: "", ram: 4096, includeInstall: true, autoStart: true, eula: false };
+    }
+  }
+  function saveSwCfg() {
+    localStorage.setItem(SW_STORAGE_KEY, JSON.stringify(swCfg));
+    updatePlanPreview();
   }
 
   function log(msg) {
@@ -43,24 +83,159 @@
       $("cs-timer").textContent = `${s}s`;
     }, 1000);
   }
-
   function stopElapsed() {
-    if (elapsedTimer) {
-      clearInterval(elapsedTimer);
-      elapsedTimer = null;
-    }
+    if (elapsedTimer) { clearInterval(elapsedTimer); elapsedTimer = null; }
   }
-
   function stopPolling() {
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+
+  function chosenVersion() {
+    return (swCfg.customVersion || swCfg.version || "1.21.4").trim();
+  }
+
+  function panelUrlFor(name, port, includeInstallOverride = null) {
+    const base = `https://${name}-${port || 8080}.app.github.dev`;
+    const withInstall = includeInstallOverride !== null
+      ? includeInstallOverride
+      : (swCfg.includeInstall && swCfg.eula);
+    const params = new URLSearchParams();
+    if (withInstall) {
+      params.set("autoinstall", "1");
+      params.set("software", swCfg.software);
+      params.set("version", chosenVersion());
+      if (swCfg.loaderVersion.trim()) params.set("loader", swCfg.loaderVersion.trim());
+      params.set("ram", String(swCfg.ram || 4096));
+      if (swCfg.eula) params.set("eula", "1");
+      if (swCfg.autoStart) params.set("autostart", "1");
+    } else if (swCfg.autoStart) {
+      params.set("autostart", "1");
+    }
+    const qs = params.toString();
+    return qs ? `${base}/?${qs}` : base;
+  }
+
+  function updatePlanPreview() {
+    const item = SOFTWARE_CATALOG.find((x) => x.id === swCfg.software) || SOFTWARE_CATALOG[0];
+    const ver = chosenVersion();
+    $("sw-plan-badge").textContent = `${item.name} · ${ver} · ${swCfg.ram} MB`;
+    $("sw-ram-label").textContent = `${swCfg.ram} MB`;
+    $("sw-ram-range").value = String(swCfg.ram);
+    $("launcher-buildtools-note").classList.toggle("hidden", !item.buildTools);
+    $("sw-loader-field").classList.toggle("hidden", !item.hasLoader);
+
+    const cfg = readFormCfg();
+    const previewEl = $("install-url-preview");
+    if (cfg.codespace) {
+      previewEl.textContent = panelUrlFor(cfg.codespace, cfg.port, true);
+      $("btn-open-panel").href = panelUrlFor(cfg.codespace, cfg.port);
+    } else {
+      const demo = `https://<your-codespace>-${cfg.port || 8080}.app.github.dev/?autoinstall=1&software=${encodeURIComponent(swCfg.software)}&version=${encodeURIComponent(ver)}&ram=${swCfg.ram}${swCfg.eula ? "&eula=1" : ""}${swCfg.autoStart ? "&autostart=1" : ""}`;
+      previewEl.textContent = demo;
     }
   }
 
-  function panelUrlFor(name, port, autostart = true) {
-    const base = `https://${name}-${port || 8080}.app.github.dev`;
-    return autostart ? `${base}/?autostart=1` : base;
+  function renderSoftwareGrid() {
+    const grid = $("launcher-sw-grid");
+    grid.innerHTML = "";
+    const items = SOFTWARE_CATALOG.filter((s) => activeCategory === "all" || s.category === activeCategory);
+    for (const s of items) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `sw-card${s.id === swCfg.software ? " selected" : ""}`;
+      const head = document.createElement("div");
+      head.className = "sw-card-head";
+      const nm = document.createElement("span");
+      nm.className = "sw-card-name";
+      nm.textContent = s.name;
+      const tag = document.createElement("span");
+      tag.className = `sw-card-tag ${s.tagCls}`;
+      tag.textContent = s.tag;
+      head.append(nm, tag);
+      const desc = document.createElement("div");
+      desc.className = "sw-card-desc";
+      desc.textContent = s.desc;
+      btn.append(head, desc);
+      btn.onclick = () => selectSoftware(s.id);
+      grid.appendChild(btn);
+    }
+  }
+
+  function sortVersionsDesc(list) {
+    return Array.from(new Set(list)).sort((a, b) => {
+      const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+      const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const d = (pb[i] || 0) - (pa[i] || 0);
+        if (d !== 0) return d;
+      }
+      return 0;
+    });
+  }
+
+  async function fetchLiveVersions(sw) {
+    try {
+      if (sw === "bungeecord") return ["latest"];
+      if (sw === "paper" || sw === "folia" || sw === "velocity" || sw === "waterfall") {
+        const res = await fetch(`https://fill.papermc.io/v3/projects/${sw}`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const raw = [];
+        if (data.versions && typeof data.versions === "object") {
+          for (const arr of Object.values(data.versions)) {
+            if (Array.isArray(arr)) raw.push(...arr.map(String));
+          }
+        }
+        const sorted = sortVersionsDesc(raw).slice(0, 35);
+        return sorted.length ? sorted : FALLBACK_VERSIONS;
+      }
+      if (sw === "purpur") {
+        const res = await fetch("https://api.purpurmc.org/v2/purpur");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const sorted = sortVersionsDesc((data.versions || []).map(String)).slice(0, 35);
+        return sorted.length ? sorted : FALLBACK_VERSIONS;
+      }
+      if (sw === "fabric") {
+        const res = await fetch("https://meta.fabricmc.net/v2/versions/game");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const sorted = sortVersionsDesc(data.filter((x) => x.stable).map((x) => String(x.version))).slice(0, 35);
+        return sorted.length ? sorted : FALLBACK_VERSIONS;
+      }
+      if (sw === "quilt") {
+        const res = await fetch("https://meta.quiltmc.org/v3/versions/game");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const sorted = sortVersionsDesc(data.filter((x) => x.stable).map((x) => String(x.version))).slice(0, 35);
+        return sorted.length ? sorted : FALLBACK_VERSIONS;
+      }
+      return FALLBACK_VERSIONS;
+    } catch {
+      return FALLBACK_VERSIONS;
+    }
+  }
+
+  async function selectSoftware(id) {
+    swCfg.software = id;
+    renderSoftwareGrid();
+    const sel = $("sw-version-select");
+    sel.innerHTML = `<option value="">Loading…</option>`;
+    const versions = await fetchLiveVersions(id);
+    sel.innerHTML = "";
+    for (const v of versions) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v;
+      sel.appendChild(opt);
+    }
+    if (versions.includes(swCfg.version)) {
+      sel.value = swCfg.version;
+    } else {
+      swCfg.version = versions[0] || "1.21.4";
+      sel.value = swCfg.version;
+    }
+    saveSwCfg();
   }
 
   function ghHeaders(token) {
@@ -103,11 +278,12 @@
     $("token-badge").className = `badge ${hasToken ? "badge-success" : "badge-neutral"}`;
 
     if (cfg.codespace) {
-      $("btn-open-panel").href = panelUrlFor(cfg.codespace, cfg.port, true);
+      $("btn-open-panel").href = panelUrlFor(cfg.codespace, cfg.port);
       $("btn-open-panel").classList.remove("hidden");
     } else {
       $("btn-open-panel").classList.add("hidden");
     }
+    updatePlanPreview();
   }
 
   async function findCodespaces() {
@@ -156,9 +332,9 @@
     const s = String(csState || "").toLowerCase();
     if (s === "available") {
       setStatus("online", "Codespace Online");
-      $("btn-open-panel").href = panelUrlFor(name, port, true);
+      $("btn-open-panel").href = panelUrlFor(name, port);
       $("btn-open-panel").classList.remove("hidden");
-      $("btn-start-label").textContent = "Open & Start Minecraft";
+      $("btn-start-label").textContent = swCfg.includeInstall && swCfg.eula ? "Open & Auto-Install" : "Open & Start Minecraft";
       $("btn-start-all").disabled = false;
     } else if (s === "starting" || s === "rebuilding" || s === "queued") {
       setStatus("starting", csState);
@@ -186,17 +362,26 @@
     return data;
   }
 
-  async function startCodespaceAndServer() {
+  async function startCodespaceAndServer(forceAutoInstall = false) {
+    if (forceAutoInstall && !swCfg.eula) {
+      log("Please check 'I accept the Minecraft EULA' first to auto-install.");
+      $("chk-sw-eula").focus();
+      return;
+    }
     const cfg = readFormCfg();
     saveCfg(cfg);
     applyCfgToUI(cfg);
+    const includeInstall = forceAutoInstall ? true : (swCfg.includeInstall && swCfg.eula);
+    const targetUrl = cfg.codespace ? panelUrlFor(cfg.codespace, cfg.port, includeInstall) : "";
 
     // Zero-token fallback: open GitHub Codespaces directly
     if (!cfg.token || !cfg.codespace) {
       const target = cfg.codespace
-        ? `https://github.com/codespaces/${encodeURIComponent(cfg.codespace)}`
+        ? targetUrl
         : `https://codespaces.new/${cfg.repo}`;
-      log("No API token saved — opening GitHub Codespaces directly in a new tab.");
+      log(cfg.codespace
+        ? `Opening MCHOST panel with your preset: ${target}`
+        : "No Codespace connected yet — opening GitHub to create one.");
       window.open(target, "_blank", "noopener,noreferrer");
       return;
     }
@@ -210,11 +395,13 @@
 
     try {
       const current = await refreshStatus();
-      const targetUrl = panelUrlFor(cfg.codespace, cfg.port, true);
       if (current && String(current.state).toLowerCase() === "available") {
         stopElapsed();
         log(`Codespace '${cfg.codespace}' is already online!`);
-        log(`Opening panel: ${targetUrl}`);
+        if (includeInstall) {
+          log(`Opening panel to auto-install ${swCfg.software.toUpperCase()} ${chosenVersion()} (${swCfg.ram} MB)…`);
+        }
+        log(`URL: ${targetUrl}`);
         window.open(targetUrl, "_blank", "noopener,noreferrer");
         return;
       }
@@ -238,7 +425,7 @@
           if (info && String(info.state).toLowerCase() === "available") {
             stopPolling();
             stopElapsed();
-            log("Codespace is online! Waiting 4s for MCHOST panel on port " + cfg.port + "…");
+            log(`Codespace is online! Waiting 4s for MCHOST panel on port ${cfg.port}…`);
             setTimeout(() => {
               log(`Ready: ${targetUrl}`);
               $("btn-open-panel").href = targetUrl;
@@ -269,14 +456,57 @@
     }
   }
 
-  // Wire UI
+  // ===== Initialize UI =====
+  $("sw-version-custom").value = swCfg.customVersion;
+  $("sw-loader-input").value = swCfg.loaderVersion;
+  $("sw-ram-range").value = String(swCfg.ram);
+  $("chk-include-install").checked = swCfg.includeInstall;
+  $("chk-sw-autostart").checked = swCfg.autoStart;
+  $("chk-sw-eula").checked = swCfg.eula;
+
+  renderSoftwareGrid();
+  selectSoftware(swCfg.software);
+
   const initial = loadCfg();
   applyCfgToUI(initial);
   if (initial.token && initial.codespace) {
     refreshStatus().catch(() => {});
   }
 
-  $("btn-start-all").addEventListener("click", startCodespaceAndServer);
+  // Wire Software Picker events
+  document.querySelectorAll("#sw-cat-pills .pill-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeCategory = btn.dataset.cat;
+      document.querySelectorAll("#sw-cat-pills .pill-btn").forEach((b) => b.classList.toggle("active", b.dataset.cat === activeCategory));
+      renderSoftwareGrid();
+    });
+  });
+  $("sw-version-select").addEventListener("change", (e) => { swCfg.version = e.target.value; saveSwCfg(); });
+  $("sw-version-custom").addEventListener("input", (e) => { swCfg.customVersion = e.target.value; saveSwCfg(); });
+  $("sw-loader-input").addEventListener("input", (e) => { swCfg.loaderVersion = e.target.value; saveSwCfg(); });
+  $("sw-ram-range").addEventListener("input", (e) => { swCfg.ram = parseInt(e.target.value, 10) || 4096; saveSwCfg(); });
+  $("chk-include-install").addEventListener("change", (e) => { swCfg.includeInstall = e.target.checked; saveSwCfg(); });
+  $("chk-sw-autostart").addEventListener("change", (e) => { swCfg.autoStart = e.target.checked; saveSwCfg(); });
+  $("chk-sw-eula").addEventListener("change", (e) => { swCfg.eula = e.target.checked; saveSwCfg(); });
+
+  $("btn-copy-install-link").addEventListener("click", async () => {
+    const cfg = readFormCfg();
+    if (!cfg.codespace) {
+      log("Enter or detect your Codespace name first to build a copyable auto-install link.");
+      return;
+    }
+    const url = panelUrlFor(cfg.codespace, cfg.port, true);
+    try {
+      await navigator.clipboard.writeText(url);
+      log(`Copied auto-install link: ${url}`);
+    } catch {
+      log(`Auto-install link: ${url}`);
+    }
+  });
+  $("btn-install-now").addEventListener("click", () => startCodespaceAndServer(true));
+
+  // Wire Launcher events
+  $("btn-start-all").addEventListener("click", () => startCodespaceAndServer(false));
   $("btn-detect").addEventListener("click", findCodespaces);
   $("btn-save-cfg").addEventListener("click", () => {
     const cfg = readFormCfg();
@@ -300,4 +530,6 @@
     saveCfg(cfg);
     applyCfgToUI(cfg);
   });
+  $("input-codespace").addEventListener("input", updatePlanPreview);
+  $("input-port").addEventListener("input", updatePlanPreview);
 })();

@@ -31,6 +31,7 @@
     swView: "engines",
     mpProvider: "modrinth",
     mpSearched: false,
+    pendingAutoStartAfterInstall: false,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1329,9 +1330,23 @@
       const data = JSON.parse(e.data);
       if (data.status === "done") {
         state.installOpenManual = false;
-        toast(`Installed ${data.result.label}! Click Start to launch.`, "success");
-        loadOverview();
+        const shouldStart = state.pendingAutoStartAfterInstall;
+        state.pendingAutoStartAfterInstall = false;
+        toast(`Installed ${data.result.label}!${shouldStart ? " Auto-starting server…" : " Click Start to launch."}`, "success");
+        loadOverview().then(async () => {
+          if (shouldStart && state.server.jarInstalled && (state.server.state === "offline" || state.server.state === "crashed")) {
+            try {
+              const res = await api("/api/power", { method: "POST", body: { action: "start" } });
+              state.server = res.server;
+              renderStatus();
+              toast("Minecraft server starting automatically!", "success");
+            } catch (err) {
+              toast(`Auto-start failed: ${err.message}`, "warn");
+            }
+          }
+        });
       } else if (data.status === "error") {
+        state.pendingAutoStartAfterInstall = false;
         toast(`Install failed: ${data.message}`, "error");
       }
     });
@@ -1370,10 +1385,72 @@
       renderAllLogs();
       connectSSE();
       loadVersions($("setup-software").value);
-      // Support direct launcher redirect: ?autostart=1 starts Minecraft automatically
+      // Handle launcher URL directives (?autoinstall=1&... and ?autostart=1) ONLY after login succeeds
       const params = new URLSearchParams(window.location.search);
-      if (params.get("autostart") === "1") {
+      const wantsAutoInstall = params.get("autoinstall") === "1";
+      const wantsAutoStart = params.get("autostart") === "1";
+      if (wantsAutoInstall || wantsAutoStart) {
         window.history.replaceState({}, "", window.location.pathname);
+      }
+      if (wantsAutoInstall) {
+        const VALID_SW = new Set([
+          "paper", "purpur", "pufferfish", "folia", "spigot", "craftbukkit",
+          "fabric", "quilt", "neoforge", "forge",
+          "velocity", "bungeecord", "waterfall", "vanilla",
+        ]);
+        const sw = (params.get("software") || "paper").toLowerCase().trim();
+        const ver = (params.get("version") || "").trim();
+        const loaderVer = (params.get("loader") || "").trim();
+        const ramRaw = parseInt(params.get("ram") || "", 10);
+        const ram = Number.isFinite(ramRaw) ? Math.max(512, Math.min(32768, ramRaw)) : (state.config.memoryMb || 4096);
+        const eulaOk = params.get("eula") === "1" || Boolean(state.config.eulaAccepted);
+
+        if (!VALID_SW.has(sw) || !/^[A-Za-z0-9._+-]{1,64}$/.test(ver)) {
+          toast("Auto-install skipped: invalid software or version in URL.", "warn");
+        } else if (loaderVer && !/^[A-Za-z0-9._+-]{1,64}$/.test(loaderVer)) {
+          toast("Auto-install skipped: invalid loader version in URL.", "warn");
+        } else if (state.server.state !== "offline" && state.server.state !== "crashed") {
+          toast("Auto-install skipped: stop the server first before replacing software.", "warn");
+        } else {
+          const runAutoInstall = async () => {
+            try {
+              state.pendingAutoStartAfterInstall = wantsAutoStart;
+              const res = await api("/api/setup/install", {
+                method: "POST",
+                body: {
+                  software: sw,
+                  version: ver,
+                  loaderVersion: loaderVer,
+                  memoryMb: ram,
+                  eulaAccepted: true,
+                },
+              });
+              state.server = res.server;
+              renderStatus();
+              switchTab("console");
+              toast(`Auto-installing ${sw.toUpperCase()} ${ver}${wantsAutoStart ? " (will auto-start when done)" : ""}…`, "info");
+            } catch (err) {
+              state.pendingAutoStartAfterInstall = false;
+              toast(`Auto-install failed: ${err.message}`, "error");
+            }
+          };
+
+          if (!state.server.jarInstalled && eulaOk) {
+            await runAutoInstall();
+          } else {
+            const label = `${sw.toUpperCase()} ${ver}${loaderVer ? ` (loader ${loaderVer})` : ""}`;
+            confirmModal({
+              title: "Confirm Auto-Install",
+              message: state.server.jarInstalled
+                ? `A server is already installed. Replace it with ${label} (${ram} MB RAM)? This accepts the Minecraft EULA.`
+                : `Install ${label} (${ram} MB RAM) and accept the Minecraft EULA?`,
+              okLabel: wantsAutoStart ? "Install & Start" : "Install Now",
+              okClass: "btn-primary",
+              onConfirm: runAutoInstall,
+            });
+          }
+        }
+      } else if (wantsAutoStart) {
         if (state.server.jarInstalled && (state.server.state === "offline" || state.server.state === "crashed")) {
           try {
             const res = await api("/api/power", { method: "POST", body: { action: "start" } });
