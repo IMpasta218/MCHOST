@@ -188,13 +188,30 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             "connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'self'",
         )
 
-    def _send_json(self, payload: Any, status: int = 200, extra_headers: dict[str, str] | None = None) -> None:
+    def _send_json(
+        self,
+        payload: Any,
+        status: int = 200,
+        extra_headers: dict[str, str] | None = None,
+        close: bool = False,
+    ) -> None:
+        # Never keep a connection alive after an error or unread POST/PUT body,
+        # otherwise leftover bytes corrupt the next HTTP/1.1 request line.
+        unread_body = (
+            getattr(self, "command", "") in ("POST", "PUT")
+            and int(self.headers.get("Content-Length") or "0") > 0
+            and not getattr(self, "_body_consumed", False)
+        )
+        should_close = close or status >= 400 or unread_body
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self._security_headers()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
+        if should_close:
+            self.close_connection = True
+            self.send_header("Connection", "close")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -202,15 +219,17 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _send_error_json(self, message: str, status: int = 400) -> None:
-        self._send_json({"error": message}, status=status)
+        self._send_json({"error": message}, status=status, close=True)
 
     def _read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or "0")
         if length > MAX_JSON_BYTES:
             raise FileError("Request body too large", 413)
         if length == 0:
+            self._body_consumed = True
             return {}
         raw = self.rfile.read(length)
+        self._body_consumed = True
         try:
             data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -223,12 +242,25 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if not origin:
             return True
-        host = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""
         origin_host = urllib.parse.urlparse(origin).netloc.lower()
-        req_host = host.split(",")[0].strip().lower()
-        if not req_host:
+        if not origin_host:
+            return False
+        candidates = []
+        for hdr in ("X-Forwarded-Host", "X-Original-Host", "Host"):
+            val = self.headers.get(hdr)
+            if val:
+                candidates.append(val.split(",")[0].strip().lower())
+        cs_name = os.environ.get("CODESPACE_NAME", "").strip().lower()
+        cs_domain = os.environ.get("GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN", "").strip().lower()
+        if cs_name and cs_domain:
+            port = os.environ.get("MCHOST_PORT", os.environ.get("PORT", "8080"))
+            candidates.append(f"{cs_name}-{port}.{cs_domain}")
+            if origin_host.startswith(f"{cs_name}-") and origin_host.endswith(f".{cs_domain}"):
+                return True
+        if not candidates:
             return True
-        return origin_host == req_host or origin_host.split(":")[0] == req_host.split(":")[0]
+        origin_base = origin_host.split(":")[0]
+        return any(origin_host == c or origin_base == c.split(":")[0] for c in candidates)
 
     def _is_authenticated(self) -> bool:
         if not self.ctx.config.auth_enabled():
@@ -344,6 +376,13 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                     break
         finally:
             self.ctx.bus.unsubscribe(q)
+
+    def do_HEAD(self) -> None:
+        self.send_response(200)
+        self._security_headers()
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
@@ -497,6 +536,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             self._send_error_json(f"Internal error: {exc}", 500)
 
     def do_POST(self) -> None:
+        self._body_consumed = False
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -519,6 +559,10 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if path == "/api/auth/logout":
+            try:
+                self._read_json()
+            except FileError:
+                pass
             cookie = f"{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
             self._send_json({"ok": True}, extra_headers={"Set-Cookie": cookie})
             return
@@ -828,6 +872,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             self._send_error_json(f"Internal error: {exc}", 500)
 
     def do_PUT(self) -> None:
+        self._body_consumed = False
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path not in ("/api/files/upload", "/api/modpacks/upload"):
             self._send_error_json("Not found", 404)
@@ -843,6 +888,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             if parsed.path == "/api/files/upload":
                 rel = (qs.get("path") or [""])[0]
                 res = save_uploaded_stream(SERVER_DIR, rel, self.rfile, length)
+                self._body_consumed = True
                 self._send_json(res)
                 return
 
@@ -855,6 +901,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
             TMP_DIR.mkdir(parents=True, exist_ok=True)
             safe_name = f"upload-{secrets.token_hex(6)}-{raw_name}"
             res = save_uploaded_stream(TMP_DIR, safe_name, self.rfile, length)
+            self._body_consumed = True
             archive_path = TMP_DIR / Path(res["path"]).name
             state = self.ctx.mc.install_modpack_archive_async(
                 archive_path=archive_path,

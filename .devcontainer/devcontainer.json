@@ -10,7 +10,7 @@
   "portsAttributes": {
     "8080": {
       "label": "MCHOST Panel",
-      "onAutoForward": "openPreview",
+      "onAutoForward": "openBrowser",
       "visibility": "public"
     }
   },
