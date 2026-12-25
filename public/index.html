@@ -118,14 +118,17 @@
         </div>
       </div>
 
-      <!-- First-run Setup Wizard Banner -->
-      <div id="setup-banner" class="card setup-card hidden">
+      <!-- Persistent Software Picker & Quick Rebuild Card -->
+      <div id="setup-banner" class="card setup-card">
         <div class="setup-head">
           <div>
-            <h2>No Minecraft Server Installed Yet</h2>
-            <p class="muted">Pick a server type and version to download and configure your Codespaces Minecraft server automatically.</p>
+            <h2 id="setup-heading">No Minecraft Server Installed Yet</h2>
+            <p id="setup-subtext" class="muted">Pick a server type and version to download and configure your Codespaces Minecraft server automatically.</p>
           </div>
-          <span class="badge badge-info">Quick Setup</span>
+          <div class="action-bar">
+            <span id="setup-badge" class="badge badge-info">Quick Setup</span>
+            <button id="btn-setup-toggle" type="button" class="btn btn-sm btn-neutral">Hide</button>
+          </div>
         </div>
         <form id="setup-form" class="setup-grid">
           <div>
@@ -166,12 +169,23 @@
             <input id="setup-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
           </div>
           <div class="setup-actions">
-            <label class="checkbox-label">
-              <input id="setup-eula" type="checkbox" />
-              <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
-            </label>
-            <div class="action-bar">
-              <button id="btn-browse-modpacks" type="button" class="btn btn-neutral">Browse Modpacks &amp; Loaders →</button>
+            <div class="action-bar wrap">
+              <label class="checkbox-label">
+                <input id="setup-eula" type="checkbox" />
+                <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+              </label>
+              <label class="checkbox-label">
+                <input id="setup-wipe" type="checkbox" />
+                <span>Wipe existing files first</span>
+              </label>
+              <label class="checkbox-label">
+                <input id="setup-backup-first" type="checkbox" checked />
+                <span>Backup before wipe</span>
+              </label>
+            </div>
+            <div class="action-bar wrap">
+              <button id="btn-quick-gh-backup" type="button" class="btn btn-neutral">Backup to GitHub</button>
+              <button id="btn-browse-modpacks" type="button" class="btn btn-neutral">Browse Modpacks →</button>
               <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
             </div>
           </div>
@@ -379,10 +393,20 @@
               <input id="sw-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
             </div>
             <div class="setup-actions">
-              <label class="checkbox-label">
-                <input id="sw-eula" type="checkbox" />
-                <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
-              </label>
+              <div class="action-bar wrap">
+                <label class="checkbox-label">
+                  <input id="sw-eula" type="checkbox" />
+                  <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+                </label>
+                <label class="checkbox-label">
+                  <input id="sw-wipe" type="checkbox" />
+                  <span>Wipe server &amp; create fresh</span>
+                </label>
+                <label class="checkbox-label">
+                  <input id="sw-backup-first" type="checkbox" checked />
+                  <span>Backup before wipe</span>
+                </label>
+              </div>
               <button id="btn-sw-install" type="submit" class="btn btn-primary">Install Software</button>
             </div>
           </form>
@@ -457,15 +481,18 @@
       <div class="page-head">
         <div>
           <h1 class="page-title">Backups</h1>
-          <p class="page-desc">Create compressed <code>.tar.gz</code> snapshots of your entire <code>server-data/</code> directory.</p>
+          <p class="page-desc">Create compressed <code>.tar.gz</code> snapshots locally or store them safely in <strong>GitHub Releases</strong> (up to 2 GB each).</p>
         </div>
-        <button id="btn-create-backup" class="btn btn-primary">Create Backup</button>
+        <div class="action-bar">
+          <button id="btn-backup-and-push" class="btn btn-success">Backup &amp; Push to GitHub</button>
+          <button id="btn-create-backup" class="btn btn-primary">Create Backup</button>
+        </div>
       </div>
       <div class="card table-card">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Backup</th>
+              <th>Local Backup</th>
               <th class="col-size">Size</th>
               <th class="col-date">Created</th>
               <th class="col-actions">Actions</th>
@@ -473,6 +500,50 @@
           </thead>
           <tbody id="backups-tbody"></tbody>
         </table>
+      </div>
+
+      <!-- GitHub Releases Cloud Backups -->
+      <div class="card panel-card mt">
+        <div class="card-head-row">
+          <div>
+            <h2>GitHub Backups (Releases)</h2>
+            <p class="muted small">Recommended: use a <strong>private</strong> repository (e.g. <code>yourname/mc-backups</code>) so your world and player data aren't downloadable by strangers.</p>
+          </div>
+          <span id="gh-backup-repo-badge" class="badge badge-neutral">Not connected</span>
+        </div>
+
+        <div id="gh-backup-public-warn" class="alert alert-warn hidden">
+          <strong>Public repository warning:</strong> Anyone on the internet can download backup releases uploaded to a public repository. Switch to a <strong>private</strong> repo for backups before uploading worlds or <code>server.properties</code>.
+        </div>
+
+        <form id="gh-backup-settings-form" class="two-col-grid mt">
+          <div>
+            <label class="field-label" for="gh-backup-repo">Backup Repository (owner/repo)</label>
+            <input id="gh-backup-repo" class="input mono" type="text" placeholder="IMpasta218/mc-backups" />
+          </div>
+          <div>
+            <label class="field-label" for="gh-backup-token">GitHub Token (<code>repo</code> scope — optional if using Codespace token)</label>
+            <input id="gh-backup-token" class="input mono" type="password" placeholder="ghp_… (leave blank to keep existing)" autocomplete="off" />
+          </div>
+          <div class="span-2 action-bar">
+            <button type="submit" class="btn btn-primary btn-sm">Save GitHub Backup Settings</button>
+            <button id="btn-gh-backup-refresh" type="button" class="btn btn-neutral btn-sm">Refresh Remote Backups</button>
+          </div>
+        </form>
+
+        <div class="card table-card mt">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>GitHub Release Backup</th>
+                <th class="col-size">Size</th>
+                <th class="col-date">Uploaded</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="gh-backups-tbody"></tbody>
+          </table>
+        </div>
       </div>
     </section>
 

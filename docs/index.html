@@ -57,6 +57,76 @@
     <section class="card config-card">
       <div class="card-head">
         <div>
+          <h2>Choose Server Software &amp; Auto-Install</h2>
+          <p class="muted small">Pick what you want to run — when your Codespace opens and you sign into MCHOST, it will automatically download, install, and optionally start that server for you.</p>
+        </div>
+        <span id="sw-plan-badge" class="badge badge-info">Paper · 1.21.4 · 4096 MB</span>
+      </div>
+
+      <div class="filter-pills" id="sw-cat-pills">
+        <button type="button" class="pill-btn active" data-cat="all">All</button>
+        <button type="button" class="pill-btn" data-cat="plugins">Plugins</button>
+        <button type="button" class="pill-btn" data-cat="modloaders">Modloaders</button>
+        <button type="button" class="pill-btn" data-cat="proxies">Proxies</button>
+        <button type="button" class="pill-btn" data-cat="vanilla">Vanilla</button>
+      </div>
+
+      <div id="launcher-sw-grid" class="software-grid"></div>
+
+      <div id="launcher-buildtools-note" class="inline-note warn hidden">
+        <strong>BuildTools note:</strong> Spigot and CraftBukkit compile from source inside your Codespace via official <code>BuildTools.jar</code> (usually 2–4 minutes).
+      </div>
+
+      <div class="install-form-grid">
+        <div>
+          <label class="field-label" for="sw-version-select">Minecraft Version</label>
+          <select id="sw-version-select" class="input mono"></select>
+        </div>
+        <div>
+          <label class="field-label" for="sw-version-custom">Custom Version (optional)</label>
+          <input id="sw-version-custom" class="input mono" type="text" placeholder="Overrides dropdown" />
+        </div>
+        <div id="sw-loader-field" class="hidden">
+          <label class="field-label" for="sw-loader-input">Loader Version (optional)</label>
+          <input id="sw-loader-input" class="input mono" type="text" placeholder="Blank = latest stable" />
+        </div>
+        <div>
+          <label class="field-label" for="sw-ram-range">Allocated RAM (<span id="sw-ram-label">4096 MB</span>)</label>
+          <input id="sw-ram-range" class="range" type="range" min="1024" max="12288" step="512" value="4096" />
+        </div>
+      </div>
+
+      <div class="install-checks">
+        <label class="checkbox-label">
+          <input id="chk-include-install" type="checkbox" checked />
+          <span>Auto-install this software when launching the Codespace</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="chk-sw-autostart" type="checkbox" checked />
+          <span>Auto-start Minecraft right after install finishes</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="chk-sw-wipe" type="checkbox" />
+          <span>Wipe existing server before installing (auto-backs up &amp; asks confirmation first)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="chk-sw-eula" type="checkbox" />
+          <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+        </label>
+      </div>
+
+      <div class="install-preview-row">
+        <code id="install-url-preview" class="url-preview">Configure a Codespace below to preview your auto-install link.</code>
+        <div class="btn-row">
+          <button id="btn-copy-install-link" type="button" class="btn btn-neutral">Copy Install Link</button>
+          <button id="btn-install-now" type="button" class="btn btn-success">Start &amp; Auto-Install</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="card config-card">
+      <div class="card-head">
+        <div>
           <h2>Direct Start Setup (GitHub API)</h2>
           <p class="muted small">Connect your own Codespace once so the button above wakes it directly without opening GitHub first. Your token is stored <strong>only in this browser's localStorage</strong> and only ever sent to <code>api.github.com</code>.</p>
         </div>

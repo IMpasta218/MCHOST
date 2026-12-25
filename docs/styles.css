@@ -172,6 +172,124 @@ a:hover { text-decoration: underline; }
 }
 .badge-neutral { color: var(--muted); background: rgba(100, 116, 139, 0.2); border: 1px solid var(--border); }
 .badge-success { color: #6ee7b7; background: rgba(16, 185, 129, 0.14); border: 1px solid rgba(16, 185, 129, 0.35); }
+.badge-info { color: #7dd3fc; background: rgba(14, 165, 233, 0.14); border: 1px solid rgba(14, 165, 233, 0.35); }
+
+.filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-bottom: 12px;
+}
+
+.pill-btn {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.pill-btn:hover { color: var(--text); border-color: #415573; }
+.pill-btn.active {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(14, 165, 233, 0.5);
+  color: #7dd3fc;
+}
+
+.software-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 9px;
+  margin-bottom: 14px;
+}
+
+.sw-card {
+  background: var(--bg-input);
+  border: 1px solid var(--border-sub);
+  border-radius: 8px;
+  padding: 11px 12px;
+  cursor: pointer;
+  text-align: left;
+  color: inherit;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.14s, background 0.14s;
+}
+.sw-card:hover { border-color: #415573; background: #16202e; }
+.sw-card.selected {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, rgba(14, 165, 233, 0.14), var(--bg-input));
+  box-shadow: 0 0 0 1px rgba(14, 165, 233, 0.35);
+}
+.sw-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.sw-card-name { font-size: 13.5px; font-weight: 700; color: #f8fafc; }
+.sw-card-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(100, 116, 139, 0.2);
+  color: var(--muted);
+}
+.sw-card-tag.rec { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+.sw-card-tag.mod { background: rgba(14, 165, 233, 0.16); color: #7dd3fc; }
+.sw-card-tag.warn { background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+.sw-card-desc { font-size: 11.5px; color: var(--muted); line-height: 1.38; }
+
+.inline-note {
+  padding: 10px 13px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  margin-bottom: 14px;
+}
+.inline-note.warn {
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #fde68a;
+}
+
+.install-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  align-items: end;
+}
+
+.range { width: 100%; accent-color: var(--accent); margin-top: 6px; cursor: pointer; }
+
+.install-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.install-preview-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-sub);
+}
+
+.url-preview {
+  flex: 1;
+  min-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 7px 10px;
+  color: #7dd3fc;
+}
 
 .config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .field-label {

@@ -19,7 +19,8 @@ A lightweight, **Pterodactyl-style web control panel** built specifically for ru
   - Upload any local **`.mrpack`**, CurseForge **`manifest.json` `.zip`**, or pre-built **server pack `.zip`** directly without needing any API key.
 - **File Manager** — Sandboxed browser for `server-data/` with built-in code editor (`Ctrl+S`), drag-and-drop uploads, new file/folder, rename, download, and delete.
 - **Schedules** — Recurring interval tasks (`save-all`, console command, backup, or restart).
-- **Backups** — Compressed `.tar.gz` snapshots stored in `.panel-data/backups/` with safe validated restore, download, and delete.
+- **Backups (Local + GitHub Releases)** — Compressed `.tar.gz` snapshots stored in `.panel-data/backups/` with safe validated restore, download, and delete, **plus** one-click **GitHub Releases backups** (up to 2 GB per archive — use a **private** repo like `owner/mc-backups` so player/world data stays private!).
+- **Persistent Software Picker & Wipe/Rebuild** — The Console's Software Picker stays accessible even after installation (collapsible), letting you switch software, or wipe `server-data/` (with optional automatic backup first) and create a brand-new server anytime.
 - **Network & Tunnel** — Built-in optional **playit.gg** tunnel agent installer/controller so players outside Codespaces can actually join your server.
 - **Startup** — Interactive JVM command preview, memory allocation sliders/inputs, Aikar's G1GC flags toggle, custom JVM flags, auto-restart on crash, and EULA tracking.
 - **Settings** — Visual + raw `server.properties` editor, quick player actions (`op`, `deop`, `whitelist`, `kick`, `ban`), optional panel password protection, and typed-confirmation Danger Zone resets.
@@ -47,7 +48,8 @@ MCHOST_PORT=8080 MCHOST_PASSWORD="your-strong-password" bash scripts/start.sh
 ## Public Panel & Always-On Start Launcher
 
 - **Public Panel (port `8080`):** `.devcontainer/devcontainer.json` forwards port `8080` with `"visibility": "public"`. To prevent strangers from controlling your server, MCHOST **automatically generates a strong password on first boot** inside GitHub Codespaces and saves it to `.panel-data/ADMIN_PASSWORD.txt` (or set `MCHOST_PASSWORD` as a **GitHub Codespaces Secret** to choose your own).
-- **Always-On Launcher (`docs/` → GitHub Pages):** Because the panel inside a Codespace goes offline whenever the Codespace stops, `docs/` contains a static launcher page with a **Start Codespace & Server** button that stays online 24/7 via `.github/workflows/pages.yml`.
+- **Always-On Launcher (`docs/` → GitHub Pages):** Because the panel inside a Codespace goes offline whenever the Codespace stops, `docs/` contains a static launcher page with a **Start Codespace & Server** button **plus an interactive Software Picker & Auto-Install panel** (Paper, Purpur, Pufferfish, Folia, Spigot, CraftBukkit, Fabric, Quilt, NeoForge, Forge, Velocity, BungeeCord, Waterfall, Vanilla) that stays online 24/7 via `.github/workflows/pages.yml`.
+  - **Auto-install into Codespace:** Pick your software, version, optional loader version, RAM, and EULA on the launcher website — clicking **Start & Auto-Install** wakes the Codespace and opens the panel with `?autoinstall=1&...`, which automatically installs (and optionally starts) that server right after sign-in (with a confirmation prompt if another server is already installed).
   - **Without a token:** Opens/creates your Codespace directly on GitHub.
   - **With your own `codespace`-scoped GitHub token (stored only in your browser's `localStorage`, never committed):** Starts the Codespace directly via `api.github.com`, waits for it to come online, and opens the panel with `?autostart=1` to launch Minecraft automatically.
   - You can also enable **Auto-start Minecraft server when Codespace boots** under **Startup** (or set `MCHOST_AUTOSTART_MC=1`).

@@ -21,6 +21,12 @@ from typing import Any
 
 from .config import ADMIN_PASSWORD_FILE, BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
 from .downloaders import SOFTWARE_CATALOG, list_loader_versions, list_versions
+from .github_backup import (
+    delete_github_backup,
+    download_github_backup,
+    list_github_backups,
+    upload_backup_to_github,
+)
 from .modpacks import (
     list_curseforge_versions,
     list_modrinth_versions,
@@ -513,6 +519,15 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"backups": self.ctx.config.get("backups", [])})
                 return
 
+            if path == "/api/backups/github":
+                repo = qparam("repo", "") or str(self.ctx.config.get("githubBackupRepo", "") or "")
+                tok = self.ctx.config.get_github_backup_token()
+                if not repo:
+                    self._send_json({"repo": "", "repoInfo": None, "backups": [], "needsRepo": True})
+                    return
+                self._send_json(list_github_backups(repo, tok))
+                return
+
             if path == "/api/backups/download":
                 bid = qparam("id", "")
                 bp = resolve_backup_file(BACKUPS_DIR, bid)
@@ -609,14 +624,73 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 loader_ver = str(body.get("loaderVersion", "")).strip()
                 mem = body.get("memoryMb")
                 eula = bool(body.get("eulaAccepted", False))
+                wipe_first = bool(body.get("wipeFirst", False))
+                backup_first = bool(body.get("backupFirst", False))
                 state = self.ctx.mc.install_async(
                     software=sw,
                     version=ver,
                     loader_version=loader_ver,
                     memory_mb=int(mem) if mem is not None else None,
                     eula_accepted=eula,
+                    wipe_first=wipe_first,
+                    backup_first=backup_first,
                 )
                 self._send_json({"server": state}, status=202)
+                return
+
+            if path == "/api/settings/github-backup":
+                repo = str(body.get("repo", "")).strip()
+                tok_raw = body.get("token")
+                tok = str(tok_raw).strip() if tok_raw is not None and str(tok_raw).strip() != "__KEEP__" else None
+                self.ctx.config.set_github_backup_settings(repo, tok)
+                self._send_json({"config": self.ctx.config.public_config()})
+                return
+
+            if path == "/api/backups/github/upload":
+                repo = str(body.get("repo", "")).strip() or str(self.ctx.config.get("githubBackupRepo", "") or "")
+                tok = self.ctx.config.get_github_backup_token()
+                if not repo:
+                    raise ValueError("Set a GitHub backup repository (owner/repo) first")
+                bid = str(body.get("id", "")).strip()
+                label = str(body.get("name", "")).strip()
+                if not bid:
+                    meta = create_backup(SERVER_DIR, BACKUPS_DIR, name=label or "github-backup")
+                    backups = self.ctx.config.get("backups", [])
+                    backups.insert(0, meta)
+                    self.ctx.config.update({"backups": backups})
+                    bid = meta["id"]
+                    label = label or meta["name"]
+                bp = resolve_backup_file(BACKUPS_DIR, bid)
+                res = upload_backup_to_github(repo, tok, bp, label=label)
+                self.ctx.mc.log(f"[GITHUB BACKUP] Uploaded {res['filename']} to {repo} ({res['tag']})", source="panel")
+                self._send_json({"uploaded": res, "localBackupId": bid})
+                return
+
+            if path == "/api/backups/github/download":
+                repo = str(body.get("repo", "")).strip() or str(self.ctx.config.get("githubBackupRepo", "") or "")
+                tok = self.ctx.config.get_github_backup_token()
+                asset_id = int(body.get("assetId", 0))
+                filename = str(body.get("filename", "")).strip()
+                restore_now = bool(body.get("restore", False))
+                if restore_now and self.ctx.mc.get_state()["state"] not in ("offline", "crashed"):
+                    raise RuntimeError("Stop the server before restoring a backup")
+                meta = download_github_backup(repo, tok, asset_id, filename, BACKUPS_DIR)
+                self.ctx._sync_backups()
+                if restore_now:
+                    restore_backup(SERVER_DIR, BACKUPS_DIR, meta["id"])
+                    self.ctx.mc.log(f"[GITHUB BACKUP] Downloaded & restored {meta['filename']}", source="panel")
+                else:
+                    self.ctx.mc.log(f"[GITHUB BACKUP] Downloaded {meta['filename']} to local backups", source="panel")
+                self._send_json({"backup": meta, "restored": restore_now, "backups": self.ctx.config.get("backups", [])})
+                return
+
+            if path == "/api/backups/github/delete":
+                repo = str(body.get("repo", "")).strip() or str(self.ctx.config.get("githubBackupRepo", "") or "")
+                tok = self.ctx.config.get_github_backup_token()
+                release_id = int(body.get("releaseId", 0))
+                delete_github_backup(repo, tok, release_id)
+                self.ctx.mc.log(f"[GITHUB BACKUP] Deleted release #{release_id} from {repo}", source="panel")
+                self._send_json({"ok": True})
                 return
 
             if path == "/api/modpacks/install":

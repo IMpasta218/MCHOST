@@ -31,6 +31,8 @@
     swView: "engines",
     mpProvider: "modrinth",
     mpSearched: false,
+    pendingAutoStartAfterInstall: false,
+    setupCollapsed: localStorage.getItem("mchost_setup_collapsed") === "1",
   };
 
   const $ = (id) => document.getElementById(id);
@@ -354,11 +356,28 @@
     const ver = s.detectedVersion || state.config.version || "";
     $("stat-software").textContent = s.jarInstalled ? `${sw} ${ver}`.trim() : `${sw} — not installed`;
 
-    // Show quick setup banner when no jar installed (or user explicitly opened it)
-    const showSetup = !s.jarInstalled || state.installOpenManual;
-    $("setup-banner").classList.toggle("hidden", !showSetup);
+    // Keep the software picker available even after installation (collapsible by user)
+    $("setup-banner").classList.remove("hidden");
+    const setupForm = $("setup-form");
+    const toggleBtn = $("btn-setup-toggle");
+    if (!s.jarInstalled) {
+      $("setup-heading").textContent = "No Minecraft Server Installed Yet";
+      $("setup-subtext").textContent = "Pick a server type and version to download and configure your Codespaces Minecraft server automatically.";
+      $("setup-badge").textContent = "Quick Setup";
+      $("setup-badge").className = "badge badge-info";
+      setupForm.classList.remove("hidden");
+      toggleBtn.classList.add("hidden");
+    } else {
+      $("setup-heading").textContent = "Software Picker & Rebuild";
+      $("setup-subtext").textContent = "Switch server software anytime, or wipe and create a brand-new server (with optional automatic backup first).";
+      $("setup-badge").textContent = `${sw} ${ver}`.trim() || "Installed";
+      $("setup-badge").className = "badge badge-success";
+      setupForm.classList.toggle("hidden", state.setupCollapsed);
+      toggleBtn.classList.remove("hidden");
+      toggleBtn.textContent = state.setupCollapsed ? "Show Picker" : "Hide";
+    }
     $("btn-install-server").disabled = busy || running || stopping;
-    $("btn-install-server").textContent = busy ? "Installing…" : "Install Server";
+    $("btn-install-server").textContent = busy ? "Installing…" : (s.jarInstalled ? "Switch / Rebuild" : "Install Server");
 
     // Player chips in Settings
     const chips = $("online-players-chips");
@@ -495,6 +514,9 @@
     if (c.memoryMb) {
       $("setup-memory").value = String(c.memoryMb);
       $("setup-memory-label").textContent = `${c.memoryMb} MB`;
+    }
+    if ($("gh-backup-repo") && !$("gh-backup-repo").value && c.githubBackupRepo) {
+      $("gh-backup-repo").value = c.githubBackupRepo;
     }
 
     const authOn = Boolean(c.authEnabled);
@@ -1183,6 +1205,29 @@
         dl.textContent = "Download";
         dl.href = `/api/backups/download?id=${encodeURIComponent(b.id)}`;
 
+        const ghBtn = document.createElement("button");
+        ghBtn.className = "btn btn-sm btn-primary";
+        ghBtn.textContent = "Push GitHub";
+        ghBtn.onclick = async () => {
+          const repo = $("gh-backup-repo").value.trim() || state.config.githubBackupRepo || "";
+          if (!repo) {
+            toast("Enter a GitHub Backup Repository below first", "warn");
+            $("gh-backup-repo").focus();
+            return;
+          }
+          try {
+            toast(`Uploading ${b.name} to ${repo}…`, "info");
+            const res = await api("/api/backups/github/upload", {
+              method: "POST",
+              body: { repo, id: b.id, name: b.name },
+            });
+            toast(`Uploaded to GitHub Release (${res.uploaded.tag})!`, "success");
+            loadGitHubBackups();
+          } catch (err) {
+            toast(err.message, "error");
+          }
+        };
+
         const restoreBtn = document.createElement("button");
         restoreBtn.className = "btn btn-sm btn-warn";
         restoreBtn.textContent = "Restore";
@@ -1215,13 +1260,147 @@
           });
         };
 
-        bar.append(dl, restoreBtn, delBtn);
+        bar.append(dl, ghBtn, restoreBtn, delBtn);
+        tdAct.appendChild(bar);
+        tr.append(tdName, tdSize, tdDate, tdAct);
+        tbody.appendChild(tr);
+      }
+      loadGitHubBackups();
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
+  async function loadGitHubBackups() {
+    const tbody = $("gh-backups-tbody");
+    const badge = $("gh-backup-repo-badge");
+    const warn = $("gh-backup-public-warn");
+    const repo = $("gh-backup-repo").value.trim() || state.config.githubBackupRepo || "";
+    if (!repo) {
+      badge.textContent = "Not connected";
+      badge.className = "badge badge-neutral";
+      warn.classList.add("hidden");
+      tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:22px">Set a GitHub repository above (e.g. <code>owner/mc-backups</code>) to view or upload cloud backups.</td></tr>`;
+      return;
+    }
+    try {
+      const data = await api(`/api/backups/github?repo=${encodeURIComponent(repo)}`);
+      const info = data.repoInfo || {};
+      badge.textContent = info.private ? `${data.repo} (Private)` : `${data.repo} (Public)`;
+      badge.className = `badge ${info.private ? "badge-success" : "badge-warn"}`;
+      warn.classList.toggle("hidden", Boolean(info.private));
+
+      tbody.innerHTML = "";
+      const items = data.backups || [];
+      if (items.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:22px">No MCHOST backups uploaded to ${escapeHtml(data.repo)} yet.</td></tr>`;
+        return;
+      }
+      for (const b of items) {
+        const tr = document.createElement("tr");
+        const tdName = document.createElement("td");
+        const link = document.createElement("a");
+        link.href = b.url || "#";
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.style.fontWeight = "600";
+        link.textContent = b.name || b.tag;
+        const sub = document.createElement("div");
+        sub.className = "mono muted small";
+        sub.textContent = b.filename || b.tag;
+        tdName.append(link, sub);
+
+        const tdSize = document.createElement("td");
+        tdSize.className = "mono muted";
+        tdSize.textContent = formatBytes(b.size);
+
+        const tdDate = document.createElement("td");
+        tdDate.className = "muted small";
+        tdDate.textContent = formatDate(b.createdAt);
+
+        const tdAct = document.createElement("td");
+        tdAct.className = "col-actions";
+        const bar = document.createElement("div");
+        bar.className = "action-bar";
+        bar.style.justifyContent = "flex-end";
+
+        if (b.assetId) {
+          const dlBtn = document.createElement("button");
+          dlBtn.className = "btn btn-sm btn-neutral";
+          dlBtn.textContent = "Pull Local";
+          dlBtn.onclick = async () => {
+            try {
+              toast(`Downloading ${b.filename} from GitHub…`, "info");
+              await api("/api/backups/github/download", {
+                method: "POST",
+                body: { repo: data.repo, assetId: b.assetId, filename: b.filename, restore: false },
+              });
+              toast("Downloaded to local backups!", "success");
+              loadBackups();
+            } catch (err) {
+              toast(err.message, "error");
+            }
+          };
+
+          const restBtn = document.createElement("button");
+          restBtn.className = "btn btn-sm btn-warn";
+          restBtn.textContent = "Restore";
+          restBtn.onclick = () => {
+            confirmModal({
+              title: "Restore from GitHub Backup",
+              message: `Download "${b.name}" from GitHub and replace all current files in server-data/? Stop the server first.`,
+              okLabel: "Download & Restore",
+              okClass: "btn-warn",
+              onConfirm: async () => {
+                toast("Downloading & restoring from GitHub…", "info");
+                await api("/api/backups/github/download", {
+                  method: "POST",
+                  body: { repo: data.repo, assetId: b.assetId, filename: b.filename, restore: true },
+                });
+                toast("Restored backup from GitHub!", "success");
+                loadOverview();
+              },
+            });
+          };
+          bar.append(dlBtn, restBtn);
+        }
+
+        const delBtn = document.createElement("button");
+        delBtn.className = "btn btn-sm btn-danger";
+        delBtn.textContent = "Delete";
+        delBtn.onclick = () => {
+          confirmModal({
+            title: "Delete GitHub Backup",
+            message: `Delete release "${b.name}" from ${data.repo}?`,
+            okLabel: "Delete",
+            onConfirm: async () => {
+              await api("/api/backups/github/delete", {
+                method: "POST",
+                body: { repo: data.repo, releaseId: b.releaseId },
+              });
+              toast("Deleted remote backup from GitHub", "success");
+              loadGitHubBackups();
+            },
+          });
+        };
+        bar.appendChild(delBtn);
         tdAct.appendChild(bar);
         tr.append(tdName, tdSize, tdDate, tdAct);
         tbody.appendChild(tr);
       }
     } catch (err) {
-      toast(err.message, "error");
+      badge.textContent = "Error";
+      badge.className = "badge badge-warn";
+      warn.classList.add("hidden");
+      tbody.innerHTML = "";
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 4;
+      td.className = "muted";
+      td.style.padding = "18px";
+      td.textContent = `Could not load GitHub backups: ${err.message}`;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
     }
   }
 
@@ -1329,9 +1508,23 @@
       const data = JSON.parse(e.data);
       if (data.status === "done") {
         state.installOpenManual = false;
-        toast(`Installed ${data.result.label}! Click Start to launch.`, "success");
-        loadOverview();
+        const shouldStart = state.pendingAutoStartAfterInstall;
+        state.pendingAutoStartAfterInstall = false;
+        toast(`Installed ${data.result.label}!${shouldStart ? " Auto-starting server…" : " Click Start to launch."}`, "success");
+        loadOverview().then(async () => {
+          if (shouldStart && state.server.jarInstalled && (state.server.state === "offline" || state.server.state === "crashed")) {
+            try {
+              const res = await api("/api/power", { method: "POST", body: { action: "start" } });
+              state.server = res.server;
+              renderStatus();
+              toast("Minecraft server starting automatically!", "success");
+            } catch (err) {
+              toast(`Auto-start failed: ${err.message}`, "warn");
+            }
+          }
+        });
       } else if (data.status === "error") {
+        state.pendingAutoStartAfterInstall = false;
         toast(`Install failed: ${data.message}`, "error");
       }
     });
@@ -1370,10 +1563,77 @@
       renderAllLogs();
       connectSSE();
       loadVersions($("setup-software").value);
-      // Support direct launcher redirect: ?autostart=1 starts Minecraft automatically
+      // Handle launcher URL directives (?autoinstall=1&... and ?autostart=1) ONLY after login succeeds
       const params = new URLSearchParams(window.location.search);
-      if (params.get("autostart") === "1") {
+      const wantsAutoInstall = params.get("autoinstall") === "1";
+      const wantsAutoStart = params.get("autostart") === "1";
+      if (wantsAutoInstall || wantsAutoStart) {
         window.history.replaceState({}, "", window.location.pathname);
+      }
+      if (wantsAutoInstall) {
+        const VALID_SW = new Set([
+          "paper", "purpur", "pufferfish", "folia", "spigot", "craftbukkit",
+          "fabric", "quilt", "neoforge", "forge",
+          "velocity", "bungeecord", "waterfall", "vanilla",
+        ]);
+        const sw = (params.get("software") || "paper").toLowerCase().trim();
+        const ver = (params.get("version") || "").trim();
+        const loaderVer = (params.get("loader") || "").trim();
+        const ramRaw = parseInt(params.get("ram") || "", 10);
+        const ram = Number.isFinite(ramRaw) ? Math.max(512, Math.min(32768, ramRaw)) : (state.config.memoryMb || 4096);
+        const eulaOk = params.get("eula") === "1" || Boolean(state.config.eulaAccepted);
+        const wantsWipe = params.get("wipe") === "1";
+
+        if (!VALID_SW.has(sw) || !/^[A-Za-z0-9._+-]{1,64}$/.test(ver)) {
+          toast("Auto-install skipped: invalid software or version in URL.", "warn");
+        } else if (loaderVer && !/^[A-Za-z0-9._+-]{1,64}$/.test(loaderVer)) {
+          toast("Auto-install skipped: invalid loader version in URL.", "warn");
+        } else if (state.server.state !== "offline" && state.server.state !== "crashed") {
+          toast("Auto-install skipped: stop the server first before replacing software.", "warn");
+        } else {
+          const runAutoInstall = async (wipeFirst = false, backupFirst = false) => {
+            try {
+              state.pendingAutoStartAfterInstall = wantsAutoStart;
+              const res = await api("/api/setup/install", {
+                method: "POST",
+                body: {
+                  software: sw,
+                  version: ver,
+                  loaderVersion: loaderVer,
+                  memoryMb: ram,
+                  eulaAccepted: true,
+                  wipeFirst,
+                  backupFirst,
+                },
+              });
+              state.server = res.server;
+              renderStatus();
+              switchTab("console");
+              toast(`Auto-installing ${sw.toUpperCase()} ${ver}${wantsAutoStart ? " (will auto-start when done)" : ""}…`, "info");
+            } catch (err) {
+              state.pendingAutoStartAfterInstall = false;
+              toast(`Auto-install failed: ${err.message}`, "error");
+            }
+          };
+
+          if (!state.server.jarInstalled && eulaOk && !wantsWipe) {
+            await runAutoInstall(false, false);
+          } else {
+            const label = `${sw.toUpperCase()} ${ver}${loaderVer ? ` (loader ${loaderVer})` : ""}`;
+            confirmModal({
+              title: wantsWipe ? "Confirm Wipe & Fresh Install" : "Confirm Auto-Install",
+              message: wantsWipe
+                ? `Back up existing files, WIPE server-data/, and fresh-install ${label} (${ram} MB RAM)? This accepts the Minecraft EULA.`
+                : (state.server.jarInstalled
+                  ? `A server is already installed. Replace it with ${label} (${ram} MB RAM)? This accepts the Minecraft EULA.`
+                  : `Install ${label} (${ram} MB RAM) and accept the Minecraft EULA?`),
+              okLabel: wantsWipe ? "Backup, Wipe & Install" : (wantsAutoStart ? "Install & Start" : "Install Now"),
+              okClass: wantsWipe ? "btn-danger" : "btn-primary",
+              onConfirm: () => runAutoInstall(wantsWipe, wantsWipe),
+            });
+          }
+        }
+      } else if (wantsAutoStart) {
         if (state.server.jarInstalled && (state.server.state === "offline" || state.server.state === "crashed")) {
           try {
             const res = await api("/api/power", { method: "POST", body: { action: "start" } });
@@ -1445,7 +1705,13 @@
     $("btn-copy-tunnel").addEventListener("click", () => copyText(state.tunnel.publicAddress, "Tunnel address copied"));
     $("btn-copy-cmd").addEventListener("click", () => copyText($("startup-cmd-preview").textContent, "Startup command copied"));
 
-    // Setup wizard
+    // Setup wizard (persistent software picker)
+    $("btn-setup-toggle").addEventListener("click", () => {
+      state.setupCollapsed = !state.setupCollapsed;
+      localStorage.setItem("mchost_setup_collapsed", state.setupCollapsed ? "1" : "0");
+      renderStatus();
+    });
+    $("btn-quick-gh-backup").addEventListener("click", () => switchTab("backups"));
     $("setup-software").addEventListener("change", (e) => loadVersions(e.target.value));
     $("setup-memory").addEventListener("input", (e) => {
       $("setup-memory-label").textContent = `${e.target.value} MB`;
@@ -1456,21 +1722,44 @@
         toast("Please accept the Minecraft EULA first", "warn");
         return;
       }
-      try {
-        const res = await api("/api/setup/install", {
-          method: "POST",
-          body: {
-            software: $("setup-software").value,
-            version: $("setup-version").value,
-            memoryMb: parseInt($("setup-memory").value, 10),
-            eulaAccepted: true,
-          },
+      const sw = $("setup-software").value;
+      const ver = $("setup-version").value;
+      const mem = parseInt($("setup-memory").value, 10);
+      const wipeFirst = $("setup-wipe").checked;
+      const backupFirst = $("setup-backup-first").checked;
+
+      const doInstall = async () => {
+        try {
+          const res = await api("/api/setup/install", {
+            method: "POST",
+            body: {
+              software: sw,
+              version: ver,
+              memoryMb: mem,
+              eulaAccepted: true,
+              wipeFirst,
+              backupFirst,
+            },
+          });
+          state.server = res.server;
+          renderStatus();
+          toast(wipeFirst ? "Wiping & installing fresh server — watch console!" : "Downloading server JAR — watch progress in the console!", "info");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      };
+
+      if (wipeFirst && state.server.jarInstalled) {
+        confirmModal({
+          title: "Wipe & Create New Server",
+          message: `This will wipe server-data/${backupFirst ? " (after saving a local backup)" : ""} and fresh-install ${sw.toUpperCase()} ${ver}. Continue?`,
+          okLabel: "Wipe & Install",
+          okClass: "btn-danger",
+          requireText: "WIPE",
+          onConfirm: doInstall,
         });
-        state.server = res.server;
-        renderStatus();
-        toast("Downloading server JAR — watch progress in the console!", "info");
-      } catch (err) {
-        toast(err.message, "error");
+      } else {
+        await doInstall();
       }
     });
 
@@ -1526,23 +1815,47 @@
         return;
       }
       const item = state.catalog.find((x) => x.id === state.selectedSoftware);
-      try {
-        const res = await api("/api/setup/install", {
-          method: "POST",
-          body: {
-            software: state.selectedSoftware,
-            version: $("sw-mc-version").value,
-            loaderVersion: item && item.hasLoaderVersions ? $("sw-loader-version").value : "",
-            memoryMb: parseInt($("sw-memory").value, 10),
-            eulaAccepted: true,
-          },
+      const sw = state.selectedSoftware;
+      const ver = $("sw-mc-version").value;
+      const loaderVersion = item && item.hasLoaderVersions ? $("sw-loader-version").value : "";
+      const mem = parseInt($("sw-memory").value, 10);
+      const wipeFirst = $("sw-wipe").checked;
+      const backupFirst = $("sw-backup-first").checked;
+
+      const doSwInstall = async () => {
+        try {
+          const res = await api("/api/setup/install", {
+            method: "POST",
+            body: {
+              software: sw,
+              version: ver,
+              loaderVersion,
+              memoryMb: mem,
+              eulaAccepted: true,
+              wipeFirst,
+              backupFirst,
+            },
+          });
+          state.server = res.server;
+          renderStatus();
+          switchTab("console");
+          toast(`Installing ${item ? item.name : sw}${wipeFirst ? " (fresh wipe)" : ""} — watch progress in the console!`, "info");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      };
+
+      if (wipeFirst && state.server.jarInstalled) {
+        confirmModal({
+          title: "Wipe & Create Fresh Server",
+          message: `Wipe server-data/${backupFirst ? " (after saving a local backup)" : ""} and fresh-install ${item ? item.name : sw} ${ver}?`,
+          okLabel: "Wipe & Install",
+          okClass: "btn-danger",
+          requireText: "WIPE",
+          onConfirm: doSwInstall,
         });
-        state.server = res.server;
-        renderStatus();
-        switchTab("console");
-        toast(`Installing ${item ? item.name : state.selectedSoftware} — watch progress in the console!`, "info");
-      } catch (err) {
-        toast(err.message, "error");
+      } else {
+        await doSwInstall();
       }
     });
 
@@ -1775,6 +2088,46 @@
         },
       });
     });
+
+    $("btn-backup-and-push").addEventListener("click", () => {
+      const repo = $("gh-backup-repo").value.trim() || state.config.githubBackupRepo || "";
+      if (!repo) {
+        toast("Set your GitHub Backup Repository below first", "warn");
+        $("gh-backup-repo").focus();
+        return;
+      }
+      promptModal({
+        title: "Backup & Push to GitHub",
+        label: `Backup Name (uploads to ${repo})`,
+        initial: `backup-${new Date().toISOString().slice(0, 10)}`,
+        okLabel: "Backup & Upload",
+        onSubmit: async (name) => {
+          toast("Creating archive and uploading to GitHub Releases…", "info");
+          const res = await api("/api/backups/github/upload", { method: "POST", body: { repo, name } });
+          toast(`Backed up & uploaded to GitHub (${res.uploaded.tag})!`, "success");
+          loadBackups();
+        },
+      });
+    });
+
+    $("gh-backup-settings-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const repo = $("gh-backup-repo").value.trim();
+        const tok = $("gh-backup-token").value.trim();
+        const res = await api("/api/settings/github-backup", {
+          method: "POST",
+          body: { repo, token: tok || "__KEEP__" },
+        });
+        state.config = res.config;
+        $("gh-backup-token").value = "";
+        toast("Saved GitHub backup settings", "success");
+        loadGitHubBackups();
+      } catch (err) {
+        toast(err.message, "error");
+      }
+    });
+    $("btn-gh-backup-refresh").addEventListener("click", loadGitHubBackups);
 
     // Tunnel
     $("btn-tunnel-install").addEventListener("click", async () => {
