@@ -33,6 +33,8 @@
     mpSearched: false,
     pendingAutoStartAfterInstall: false,
     setupCollapsed: localStorage.getItem("mchost_setup_collapsed") === "1",
+    lastLogId: 0,
+    logPollTimer: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -289,6 +291,10 @@
   }
 
   function appendLog(entry) {
+    if (!entry) return;
+    const id = Number(entry.id || 0);
+    if (id > 0 && id <= state.lastLogId) return;
+    if (id > state.lastLogId) state.lastLogId = id;
     state.logs.push(entry);
     if (state.logs.length > 1000) state.logs.shift();
     const filter = state.filterText.toLowerCase();
@@ -297,6 +303,45 @@
     out.appendChild(createLogElement(entry));
     while (out.childNodes.length > 1000) out.removeChild(out.firstChild);
     if (state.autoScroll) out.scrollTop = out.scrollHeight;
+  }
+
+  function setStreamBadge(mode) {
+    const b = $("console-stream-badge");
+    if (!b) return;
+    if (mode === "live") {
+      b.textContent = "live";
+      b.className = "stream-badge live";
+    } else if (mode === "polling") {
+      b.textContent = "polling";
+      b.className = "stream-badge polling";
+    } else {
+      b.textContent = "connecting";
+      b.className = "stream-badge";
+    }
+  }
+
+  function startLogPolling() {
+    if (state.logPollTimer) return;
+    setStreamBadge("polling");
+    state.logPollTimer = setInterval(async () => {
+      try {
+        const res = await api(`/api/console/logs?since=${encodeURIComponent(state.lastLogId)}&limit=300`);
+        for (const entry of res.logs || []) appendLog(entry);
+        if (res.server) {
+          state.server = res.server;
+          renderStatus();
+        }
+      } catch {
+        // retry silently on next tick
+      }
+    }, 2000);
+  }
+
+  function stopLogPolling() {
+    if (state.logPollTimer) {
+      clearInterval(state.logPollTimer);
+      state.logPollTimer = null;
+    }
   }
 
   // ===== Live SVG Sparklines =====
@@ -1482,9 +1527,12 @@
 
     es.onopen = () => {
       $("sse-banner").classList.add("hidden");
+      stopLogPolling();
+      setStreamBadge("live");
     };
     es.onerror = () => {
-      $("sse-banner").classList.remove("hidden");
+      $("sse-banner").classList.add("hidden");
+      startLogPolling();
     };
     es.addEventListener("status", (e) => {
       state.server = JSON.parse(e.data);
@@ -1498,6 +1546,7 @@
     });
     es.addEventListener("console_clear", () => {
       state.logs = [];
+      state.lastLogId = 0;
       renderAllLogs();
     });
     es.addEventListener("tunnel", (e) => {
@@ -1976,6 +2025,50 @@
     });
     $("btn-clear-logs").addEventListener("click", async () => {
       await api("/api/console/clear", { method: "POST" });
+    });
+
+    // Quick command buttons below console input
+    document.querySelectorAll(".quick-cmd-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const cmd = btn.dataset.qcmd;
+        if (!cmd) return;
+        try {
+          await api("/api/console/command", { method: "POST", body: { command: cmd } });
+          toast(`Sent: ${cmd}`, "success");
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      });
+    });
+
+    // logs/latest.log and crash report viewer
+    $("btn-latest-log").addEventListener("click", async () => {
+      try {
+        const data = await api("/api/console/latest-log");
+        const wrap = document.createElement("div");
+        if (data.crashReports && data.crashReports.length > 0) {
+          const cr = document.createElement("div");
+          cr.className = "small muted";
+          cr.textContent = `Recent crash reports (in Files → crash-reports/): ${data.crashReports.join(", ")}`;
+          wrap.appendChild(cr);
+        }
+        const pre = document.createElement("pre");
+        pre.className = "mini-terminal";
+        pre.style.maxHeight = "55vh";
+        pre.textContent = data.exists
+          ? (data.content || "(latest.log is empty)")
+          : "No logs/latest.log file yet. Start the Minecraft server once to generate it.";
+        wrap.appendChild(pre);
+        openDialog({
+          title: "logs/latest.log (last 500 lines)",
+          bodyEl: wrap,
+          okLabel: "Close",
+          okClass: "btn-neutral",
+          onConfirm: async () => false,
+        });
+      } catch (err) {
+        toast(err.message, "error");
+      }
     });
 
     // Files actions
