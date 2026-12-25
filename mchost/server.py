@@ -333,13 +333,20 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
     def _handle_sse(self) -> None:
         if not self._require_auth():
             return
+        self.close_connection = True
         self.send_response(200)
         self._security_headers()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
-        self.send_header("Connection", "keep-alive")
+        self.send_header("Connection", "close")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
+        try:
+            # Flush reverse-proxy buffers immediately
+            self.wfile.write(b":" + (b" " * 2048) + b"\n\n")
+            self.wfile.flush()
+        except OSError:
+            return
 
         def send_event(event: str, data: Any) -> bool:
             try:
@@ -441,7 +448,30 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
 
             if path == "/api/console/logs":
                 limit = min(1000, max(10, int(qparam("limit", "300"))))
-                self._send_json({"logs": self.ctx.mc.get_logs(limit)})
+                since = max(0, int(qparam("since", "0")))
+                self._send_json(
+                    {
+                        "logs": self.ctx.mc.get_logs(limit=limit, since=since),
+                        "server": self.ctx.mc.get_state(),
+                    }
+                )
+                return
+
+            if path == "/api/console/latest-log":
+                log_file = SERVER_DIR / "logs" / "latest.log"
+                content = ""
+                exists = log_file.is_file()
+                if exists:
+                    raw = log_file.read_bytes()[-262144:]  # tail up to 256 KiB
+                    content = "\n".join(raw.decode("utf-8", errors="replace").splitlines()[-500:])
+                crashes_dir = SERVER_DIR / "crash-reports"
+                crashes = []
+                if crashes_dir.is_dir():
+                    crashes = sorted(
+                        [p.name for p in crashes_dir.glob("*.txt") if p.is_file()],
+                        reverse=True,
+                    )[:10]
+                self._send_json({"exists": exists, "content": content, "crashReports": crashes})
                 return
 
             if path == "/api/setup/catalog":
