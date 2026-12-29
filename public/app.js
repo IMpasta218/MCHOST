@@ -605,6 +605,67 @@
     if (tab === "network") refreshTunnel();
   }
 
+  async function loadInstalledContent() {
+    const container = $("installed-content-lists");
+    if (!container) return;
+    try {
+      const data = await api("/api/content");
+      container.innerHTML = "";
+      const cols = [
+        { kind: "mod", title: `Mods (${(data.mods || []).length})`, items: data.mods || [] },
+        { kind: "plugin", title: `Plugins (${(data.plugins || []).length})`, items: data.plugins || [] },
+        { kind: "datapack", title: `Datapacks — ${data.levelName || "world"} (${(data.datapacks || []).length})`, items: data.datapacks || [] },
+      ];
+      for (const col of cols) {
+        const box = document.createElement("div");
+        box.className = "content-col";
+        const h3 = document.createElement("h3");
+        h3.textContent = col.title;
+        box.appendChild(h3);
+        if (!col.items.length) {
+          const p = document.createElement("div");
+          p.className = "muted small";
+          p.textContent = "None installed yet.";
+          box.appendChild(p);
+        } else {
+          for (const item of col.items) {
+            const row = document.createElement("div");
+            row.className = "content-item";
+            const name = document.createElement("span");
+            name.className = `content-item-name${item.enabled ? "" : " disabled"}`;
+            name.title = item.name;
+            name.textContent = item.name;
+            const btns = document.createElement("div");
+            btns.className = "action-bar";
+            const tog = document.createElement("button");
+            tog.type = "button";
+            tog.className = "term-btn";
+            tog.textContent = item.enabled ? "Off" : "On";
+            tog.onclick = async () => {
+              await api("/api/content/toggle", { method: "POST", body: { kind: col.kind, filename: item.name } });
+              loadInstalledContent();
+            };
+            const del = document.createElement("button");
+            del.type = "button";
+            del.className = "term-btn";
+            del.textContent = "×";
+            del.title = "Delete";
+            del.onclick = async () => {
+              await api("/api/content/delete", { method: "POST", body: { kind: col.kind, filename: item.name } });
+              loadInstalledContent();
+            };
+            btns.append(tog, del);
+            row.append(name, btns);
+            box.appendChild(row);
+          }
+        }
+        container.appendChild(box);
+      }
+    } catch (err) {
+      toast(err.message, "error");
+    }
+  }
+
   // ===== Software, Modloaders & Modpacks =====
   async function ensureSoftwareTabLoaded() {
     if (state.catalog.length === 0) {
@@ -619,6 +680,9 @@
     }
     if (state.swView === "modpacks" && !state.mpSearched) {
       searchModpacks();
+    }
+    if (state.swView === "content") {
+      loadInstalledContent();
     }
     // Keep RAM slider max synced
     if (state.stats && state.stats.memory) {
@@ -1818,24 +1882,177 @@
 
     $("btn-browse-modpacks").addEventListener("click", () => {
       switchTab("software");
-      document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.swview === "modpacks"));
-      state.swView = "modpacks";
-      $("swview-engines").classList.add("hidden");
-      $("swview-modpacks").classList.remove("hidden");
+      switchSwView("modpacks");
       ensureSoftwareTabLoaded();
     });
 
+    $("btn-quick-uploads").addEventListener("click", () => {
+      switchTab("software");
+      switchSwView("content");
+      ensureSoftwareTabLoaded();
+    });
+
+    function switchSwView(view) {
+      state.swView = view;
+      document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.swview === view));
+      $("swview-engines").classList.toggle("hidden", view !== "engines");
+      $("swview-modpacks").classList.toggle("hidden", view !== "modpacks");
+      $("swview-content").classList.toggle("hidden", view !== "content");
+      if (view === "modpacks" && !state.mpSearched) searchModpacks();
+      if (view === "content") loadInstalledContent();
+    }
+
     // Software & Modpacks subview switcher
     document.querySelectorAll(".subtab-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const view = btn.dataset.swview;
-        state.swView = view;
-        document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.swview === view));
-        $("swview-engines").classList.toggle("hidden", view !== "engines");
-        $("swview-modpacks").classList.toggle("hidden", view !== "modpacks");
-        if (view === "modpacks" && !state.mpSearched) searchModpacks();
-      });
+      btn.addEventListener("click", () => switchSwView(btn.dataset.swview));
     });
+
+    // Direct upload tiles (mods, plugins, datapacks, custom worlds)
+    async function uploadContentFiles(kind, fileList) {
+      if (!fileList || !fileList.length) return;
+      if (kind === "world") {
+        const file = fileList[0];
+        confirmModal({
+          title: `Import Custom World "${file.name}"`,
+          message: "Stop the server first if it's running. MCHOST will save a safety backup of your existing world and extract this world into server-data/. Continue?",
+          okLabel: "Backup & Import World",
+          okClass: "btn-warn",
+          onConfirm: async () => {
+            toast(`Uploading custom world ${file.name}…`, "info");
+            const qs = new URLSearchParams({ kind: "world", filename: file.name, backupFirst: "true" });
+            const res = await api(`/api/content/upload?${qs.toString()}`, {
+              method: "PUT",
+              body: file,
+              headers: { "Content-Type": "application/octet-stream" },
+            });
+            toast(`World imported (${res.world.filesExtracted} files into ${res.world.levelName}/)!`, "success");
+            loadInstalledContent();
+          },
+        });
+        return;
+      }
+      for (const file of fileList) {
+        try {
+          toast(`Uploading ${kind}: ${file.name}…`, "info");
+          const qs = new URLSearchParams({ kind, filename: file.name });
+          await api(`/api/content/upload?${qs.toString()}`, {
+            method: "PUT",
+            body: file,
+            headers: { "Content-Type": "application/octet-stream" },
+          });
+          toast(`Added ${file.name} to ${kind}s folder!`, "success");
+        } catch (err) {
+          toast(`Failed to upload ${file.name}: ${err.message}`, "error");
+        }
+      }
+      loadInstalledContent();
+    }
+
+    $("upload-mod-input").addEventListener("change", (e) => { uploadContentFiles("mod", e.target.files); e.target.value = ""; });
+    $("upload-plugin-input").addEventListener("change", (e) => { uploadContentFiles("plugin", e.target.files); e.target.value = ""; });
+    $("upload-datapack-input").addEventListener("change", (e) => { uploadContentFiles("datapack", e.target.files); e.target.value = ""; });
+    $("upload-world-input").addEventListener("change", (e) => { uploadContentFiles("world", e.target.files); e.target.value = ""; });
+
+    // Modrinth Addon Search (mods / plugins / datapacks — zero API key)
+    $("addon-search-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const box = $("addon-results");
+      box.innerHTML = "";
+      const loading = document.createElement("div");
+      loading.className = "card panel-card muted";
+      loading.textContent = "Searching Modrinth…";
+      box.appendChild(loading);
+      try {
+        const type = $("addon-type").value;
+        const qs = new URLSearchParams({
+          type,
+          q: $("addon-query").value.trim(),
+          loader: $("addon-loader").value.trim(),
+          version: $("addon-mcver").value.trim(),
+        });
+        const data = await api(`/api/content/search?${qs.toString()}`);
+        box.innerHTML = "";
+        const items = data.results || [];
+        if (!items.length) {
+          box.innerHTML = `<div class="card panel-card muted">No results found on Modrinth.</div>`;
+          return;
+        }
+        for (const item of items) {
+          const card = document.createElement("div");
+          card.className = "mp-card";
+          const head = document.createElement("div");
+          head.className = "mp-card-head";
+          if (item.iconUrl) {
+            const img = document.createElement("img");
+            img.className = "mp-icon";
+            img.src = item.iconUrl;
+            img.alt = "";
+            img.loading = "lazy";
+            head.appendChild(img);
+          }
+          const meta = document.createElement("div");
+          meta.className = "mp-meta";
+          const title = document.createElement("h3");
+          title.className = "mp-title";
+          title.textContent = item.title;
+          const author = document.createElement("div");
+          author.className = "mp-author";
+          author.textContent = `by ${item.author || "Unknown"} · ${formatDownloads(item.downloads)} downloads`;
+          meta.append(title, author);
+          head.appendChild(meta);
+
+          const desc = document.createElement("p");
+          desc.className = "mp-desc";
+          desc.textContent = item.description || "";
+
+          const foot = document.createElement("div");
+          foot.className = "mp-foot";
+          const ext = document.createElement("a");
+          ext.className = "small muted";
+          ext.textContent = "Modrinth";
+          ext.href = item.url || "#";
+          ext.target = "_blank";
+          ext.rel = "noopener noreferrer";
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "btn btn-sm btn-success";
+          btn.textContent = `Add ${type}`;
+          btn.onclick = async () => {
+            btn.disabled = true;
+            btn.textContent = "Installing…";
+            try {
+              const res = await api("/api/content/install", {
+                method: "POST",
+                body: {
+                  projectId: item.id,
+                  kind: type,
+                  version: $("addon-mcver").value.trim() || state.config.version || "",
+                  loader: $("addon-loader").value.trim(),
+                },
+              });
+              toast(`Installed ${res.installed.filename} → ${res.installed.destination}`, "success");
+              btn.textContent = "Installed ✓";
+              loadInstalledContent();
+            } catch (err) {
+              btn.disabled = false;
+              btn.textContent = `Add ${type}`;
+              toast(err.message, "error");
+            }
+          };
+          foot.append(ext, btn);
+          card.append(head, desc, foot);
+          box.appendChild(card);
+        }
+      } catch (err) {
+        box.innerHTML = "";
+        const errDiv = document.createElement("div");
+        errDiv.className = "card panel-card muted";
+        errDiv.textContent = `Search failed: ${err.message}`;
+        box.appendChild(errDiv);
+      }
+    });
+
+    $("btn-refresh-content").addEventListener("click", loadInstalledContent);
 
     // Category filter pills
     document.querySelectorAll(".pill-btn").forEach((btn) => {

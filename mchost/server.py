@@ -20,6 +20,15 @@ from pathlib import Path
 from typing import Any
 
 from .config import ADMIN_PASSWORD_FILE, BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
+from .content import (
+    delete_addon,
+    install_modrinth_addon,
+    install_world_archive,
+    list_installed_content,
+    search_modrinth_addons,
+    target_subdir,
+    toggle_addon,
+)
 from .downloaders import SOFTWARE_CATALOG, list_loader_versions, list_versions
 from .github_backup import (
     delete_github_backup,
@@ -544,6 +553,18 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(read_properties(SERVER_DIR))
                 return
 
+            if path == "/api/content":
+                self._send_json(list_installed_content(SERVER_DIR))
+                return
+
+            if path == "/api/content/search":
+                pt = qparam("type", "mod")
+                q = qparam("q", "")
+                loader = qparam("loader", "")
+                mc_ver = qparam("version", "")
+                self._send_json(search_modrinth_addons(project_type=pt, query=q, loader=loader, mc_version=mc_ver))
+                return
+
             if path == "/api/backups":
                 self.ctx._sync_backups()
                 self._send_json({"backups": self.ctx.config.get("backups", [])})
@@ -851,6 +872,31 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/content/install":
+                pid = str(body.get("projectId", "")).strip()
+                kind = str(body.get("kind", "mod")).strip().lower()
+                mc_ver = str(body.get("version", "")).strip()
+                loader = str(body.get("loader", "")).strip()
+                res = install_modrinth_addon(pid, kind, SERVER_DIR, mc_version=mc_ver, loader=loader)
+                self.ctx.mc.log(f"[CONTENT] Installed {res['kind']}: {res['filename']} ({res['destination']})", source="panel")
+                self._send_json({"installed": res, "content": list_installed_content(SERVER_DIR)})
+                return
+
+            if path == "/api/content/toggle":
+                kind = str(body.get("kind", "mod")).strip().lower()
+                filename = str(body.get("filename", "")).strip()
+                res = toggle_addon(SERVER_DIR, kind, filename)
+                self._send_json({"toggled": res, "content": list_installed_content(SERVER_DIR)})
+                return
+
+            if path == "/api/content/delete":
+                kind = str(body.get("kind", "mod")).strip().lower()
+                filename = str(body.get("filename", "")).strip()
+                delete_addon(SERVER_DIR, kind, filename)
+                self.ctx.mc.log(f"[CONTENT] Deleted {kind}: {filename}", source="panel")
+                self._send_json({"content": list_installed_content(SERVER_DIR)})
+                return
+
             if path == "/api/backups/create":
                 name = str(body.get("name", ""))
                 meta = create_backup(SERVER_DIR, BACKUPS_DIR, name=name)
@@ -978,7 +1024,7 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         self._body_consumed = False
         parsed = urllib.parse.urlparse(self.path)
-        if parsed.path not in ("/api/files/upload", "/api/modpacks/upload"):
+        if parsed.path not in ("/api/files/upload", "/api/modpacks/upload", "/api/content/upload"):
             self._send_error_json("Not found", 404)
             return
         if not self._origin_ok():
@@ -994,6 +1040,46 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 res = save_uploaded_stream(SERVER_DIR, rel, self.rfile, length)
                 self._body_consumed = True
                 self._send_json(res)
+                return
+
+            if parsed.path == "/api/content/upload":
+                kind = (qs.get("kind") or ["mod"])[0].lower().strip()
+                raw_name = Path((qs.get("filename") or ["upload.jar"])[0]).name
+                backup_first = (qs.get("backupFirst") or ["true"])[0].lower() == "true"
+                if kind == "world":
+                    if self.ctx.mc.get_state()["state"] not in ("offline", "crashed"):
+                        raise RuntimeError("Stop the server before uploading a custom world")
+                    low = raw_name.lower()
+                    if not (low.endswith(".zip") or low.endswith(".tar.gz") or low.endswith(".tgz")):
+                        raise FileError("World file must be .zip, .tar.gz, or .tgz", 400)
+                    TMP_DIR.mkdir(parents=True, exist_ok=True)
+                    safe_name = f"world-{secrets.token_hex(5)}-{raw_name}"
+                    up = save_uploaded_stream(TMP_DIR, safe_name, self.rfile, length)
+                    self._body_consumed = True
+                    archive_path = TMP_DIR / Path(up["path"]).name
+                    result = install_world_archive(archive_path, SERVER_DIR, backup_first=backup_first)
+                    self.ctx.mc.log(
+                        f"[WORLD] Installed custom world into {result['levelName']}/ ({result['filesExtracted']} files)",
+                        source="panel",
+                    )
+                    self._send_json({"world": result, "content": list_installed_content(SERVER_DIR)})
+                    return
+
+                if kind in ("mod", "plugin"):
+                    if not raw_name.lower().endswith(".jar"):
+                        raise FileError("Mod or plugin file must be a .jar file", 400)
+                elif kind == "datapack":
+                    if not raw_name.lower().endswith(".zip"):
+                        raise FileError("Datapack file must be a .zip file", 400)
+                else:
+                    raise FileError("kind must be mod, plugin, datapack, or world", 400)
+
+                folder = target_subdir(SERVER_DIR, kind)
+                folder.mkdir(parents=True, exist_ok=True)
+                up = save_uploaded_stream(folder, raw_name, self.rfile, length)
+                self._body_consumed = True
+                self.ctx.mc.log(f"[CONTENT] Uploaded {kind}: {raw_name} ({up['size'] / 1024:.1f} KiB)", source="panel")
+                self._send_json({"uploaded": up, "content": list_installed_content(SERVER_DIR)})
                 return
 
             # /api/modpacks/upload
