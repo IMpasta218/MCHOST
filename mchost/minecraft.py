@@ -96,8 +96,11 @@ class MinecraftManager:
                 "pid": self._proc.pid if self._proc and self._proc.poll() is None else None,
             }
 
-    def get_logs(self, limit: int = 300) -> list[dict[str, Any]]:
+    def get_logs(self, limit: int = 300, since: int = 0) -> list[dict[str, Any]]:
         with self._lock:
+            if since > 0:
+                items = [e for e in self._logs if int(e.get("id", 0)) > since]
+                return items[-limit:]
             items = list(self._logs)
             return items[-limit:]
 

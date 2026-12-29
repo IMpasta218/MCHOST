@@ -71,7 +71,7 @@
       </button>
       <button class="tab-btn" data-tab="software">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
-        <span>Software &amp; Modpacks</span>
+        <span>Mods &amp; Packs</span>
       </button>
       <button class="tab-btn" data-tab="schedules">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -118,81 +118,7 @@
         </div>
       </div>
 
-      <!-- Persistent Software Picker & Quick Rebuild Card -->
-      <div id="setup-banner" class="card setup-card">
-        <div class="setup-head">
-          <div>
-            <h2 id="setup-heading">No Minecraft Server Installed Yet</h2>
-            <p id="setup-subtext" class="muted">Pick a server type and version to download and configure your Codespaces Minecraft server automatically.</p>
-          </div>
-          <div class="action-bar">
-            <span id="setup-badge" class="badge badge-info">Quick Setup</span>
-            <button id="btn-setup-toggle" type="button" class="btn btn-sm btn-neutral">Hide</button>
-          </div>
-        </div>
-        <form id="setup-form" class="setup-grid">
-          <div>
-            <label class="field-label" for="setup-software">Server Software</label>
-            <select id="setup-software" class="input">
-              <optgroup label="Plugin Servers">
-                <option value="paper">Paper (Recommended)</option>
-                <option value="purpur">Purpur</option>
-                <option value="pufferfish">Pufferfish</option>
-                <option value="folia">Folia (Multithreaded)</option>
-                <option value="spigot">Spigot (BuildTools)</option>
-                <option value="craftbukkit">CraftBukkit (BuildTools)</option>
-              </optgroup>
-              <optgroup label="Modloaders">
-                <option value="fabric">Fabric</option>
-                <option value="quilt">Quilt</option>
-                <option value="neoforge">NeoForge</option>
-                <option value="forge">Forge</option>
-              </optgroup>
-              <optgroup label="Proxies">
-                <option value="velocity">Velocity Proxy</option>
-                <option value="bungeecord">BungeeCord Proxy</option>
-                <option value="waterfall">Waterfall Proxy (Legacy)</option>
-              </optgroup>
-              <optgroup label="Vanilla">
-                <option value="vanilla">Vanilla (Official Mojang)</option>
-              </optgroup>
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="setup-version">Minecraft Version</label>
-            <select id="setup-version" class="input">
-              <option value="1.21.4">Loading versions…</option>
-            </select>
-          </div>
-          <div>
-            <label class="field-label" for="setup-memory">Allocated RAM (<span id="setup-memory-label">4096 MB</span>)</label>
-            <input id="setup-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
-          </div>
-          <div class="setup-actions">
-            <div class="action-bar wrap">
-              <label class="checkbox-label">
-                <input id="setup-eula" type="checkbox" />
-                <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
-              </label>
-              <label class="checkbox-label">
-                <input id="setup-wipe" type="checkbox" />
-                <span>Wipe existing files first</span>
-              </label>
-              <label class="checkbox-label">
-                <input id="setup-backup-first" type="checkbox" checked />
-                <span>Backup before wipe</span>
-              </label>
-            </div>
-            <div class="action-bar wrap">
-              <button id="btn-quick-gh-backup" type="button" class="btn btn-neutral">Backup to GitHub</button>
-              <button id="btn-browse-modpacks" type="button" class="btn btn-neutral">Browse Modpacks →</button>
-              <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
-            </div>
-          </div>
-        </form>
-      </div>
-
-      <!-- Console 2-column grid -->
+      <!-- Console 2-column grid (front and center) -->
       <div class="console-layout">
         <div class="console-column">
           <div class="terminal-shell">
@@ -200,9 +126,11 @@
               <span class="terminal-title">
                 <span class="term-dots"><i></i><i></i><i></i></span>
                 server console
+                <span id="console-stream-badge" class="stream-badge" title="Log stream connection status">connecting</span>
               </span>
               <div class="terminal-tools">
                 <input id="console-filter" type="text" class="term-filter" placeholder="Filter logs…" />
+                <button id="btn-latest-log" class="term-btn" title="Open logs/latest.log and crash reports">latest.log</button>
                 <button id="btn-toggle-ts" class="term-btn" title="Toggle timestamps">Time</button>
                 <button id="btn-toggle-scroll" class="term-btn active" title="Auto-scroll">Auto</button>
                 <button id="btn-copy-logs" class="term-btn" title="Copy logs">Copy</button>
@@ -212,9 +140,18 @@
             <div id="console-output" class="terminal-output" role="log" aria-live="polite"></div>
             <form id="console-form" class="terminal-input-bar">
               <span class="term-prompt">&gt;_</span>
-              <input id="console-input" type="text" class="term-input" placeholder="Type a command… (e.g. list, op PlayerName, say hello)" autocomplete="off" spellcheck="false" />
+              <input id="console-input" type="text" class="term-input" placeholder="Type a server command… (e.g. list, help, op PlayerName, say hello)" autocomplete="off" spellcheck="false" />
               <button type="submit" class="term-send">Send</button>
             </form>
+            <div class="quick-cmd-bar" aria-label="Quick server commands">
+              <span class="quick-cmd-label">Quick:</span>
+              <button type="button" class="quick-cmd-btn" data-qcmd="list">list</button>
+              <button type="button" class="quick-cmd-btn" data-qcmd="help">help</button>
+              <button type="button" class="quick-cmd-btn" data-qcmd="save-all">save-all</button>
+              <button type="button" class="quick-cmd-btn" data-qcmd="tps">tps</button>
+              <button type="button" class="quick-cmd-btn" data-qcmd="time set day">time set day</button>
+              <button type="button" class="quick-cmd-btn" data-qcmd="whitelist list">whitelist list</button>
+            </div>
           </div>
 
           <!-- Live Charts Row (Classic Pterodactyl style) -->
@@ -304,6 +241,81 @@
           </div>
         </aside>
       </div>
+
+      <!-- Persistent Software Picker & Quick Rebuild Card -->
+      <div id="setup-banner" class="card setup-card mt">
+        <div class="setup-head">
+          <div>
+            <h2 id="setup-heading">No Minecraft Server Installed Yet</h2>
+            <p id="setup-subtext" class="muted">Pick a server type and version to download and configure your Codespaces Minecraft server automatically.</p>
+          </div>
+          <div class="action-bar">
+            <span id="setup-badge" class="badge badge-info">Quick Setup</span>
+            <button id="btn-setup-toggle" type="button" class="btn btn-sm btn-neutral">Hide</button>
+          </div>
+        </div>
+        <form id="setup-form" class="setup-grid">
+          <div>
+            <label class="field-label" for="setup-software">Server Software</label>
+            <select id="setup-software" class="input">
+              <optgroup label="Plugin Servers">
+                <option value="paper">Paper (Recommended)</option>
+                <option value="purpur">Purpur</option>
+                <option value="pufferfish">Pufferfish</option>
+                <option value="folia">Folia (Multithreaded)</option>
+                <option value="spigot">Spigot (BuildTools)</option>
+                <option value="craftbukkit">CraftBukkit (BuildTools)</option>
+              </optgroup>
+              <optgroup label="Modloaders">
+                <option value="fabric">Fabric</option>
+                <option value="quilt">Quilt</option>
+                <option value="neoforge">NeoForge</option>
+                <option value="forge">Forge</option>
+              </optgroup>
+              <optgroup label="Proxies">
+                <option value="velocity">Velocity Proxy</option>
+                <option value="bungeecord">BungeeCord Proxy</option>
+                <option value="waterfall">Waterfall Proxy (Legacy)</option>
+              </optgroup>
+              <optgroup label="Vanilla">
+                <option value="vanilla">Vanilla (Official Mojang)</option>
+              </optgroup>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="setup-version">Minecraft Version</label>
+            <select id="setup-version" class="input">
+              <option value="1.21.4">Loading versions…</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="setup-memory">Allocated RAM (<span id="setup-memory-label">4096 MB</span>)</label>
+            <input id="setup-memory" type="range" min="1024" max="12288" step="512" value="4096" class="range" />
+          </div>
+          <div class="setup-actions">
+            <div class="action-bar wrap">
+              <label class="checkbox-label">
+                <input id="setup-eula" type="checkbox" />
+                <span>I accept the <a href="https://aka.ms/MinecraftEULA" target="_blank" rel="noopener noreferrer">Minecraft EULA</a></span>
+              </label>
+              <label class="checkbox-label">
+                <input id="setup-wipe" type="checkbox" />
+                <span>Wipe existing files first</span>
+              </label>
+              <label class="checkbox-label">
+                <input id="setup-backup-first" type="checkbox" checked />
+                <span>Backup before wipe</span>
+              </label>
+            </div>
+            <div class="action-bar wrap">
+              <button id="btn-quick-gh-backup" type="button" class="btn btn-neutral">Backup to GitHub</button>
+              <button id="btn-quick-uploads" type="button" class="btn btn-neutral">Upload Mods / World</button>
+              <button id="btn-browse-modpacks" type="button" class="btn btn-neutral">Browse Modpacks →</button>
+              <button id="btn-install-server" type="submit" class="btn btn-primary">Install Server</button>
+            </div>
+          </div>
+        </form>
+      </div>
     </section>
 
     <!-- ===== TAB: FILES ===== -->
@@ -349,6 +361,7 @@
         <div class="subtab-switch" role="tablist">
           <button class="subtab-btn active" data-swview="engines">Server Software</button>
           <button class="subtab-btn" data-swview="modpacks">Modpacks</button>
+          <button class="subtab-btn" data-swview="content">Mods, Plugins &amp; Worlds</button>
         </div>
       </div>
 
@@ -462,6 +475,67 @@
 
         <div id="mp-results" class="mp-grid mt"></div>
       </div>
+
+      <!-- Subview: Direct Uploads & Modrinth Addons (Mods, Plugins, Datapacks, Worlds) -->
+      <div id="swview-content" class="hidden">
+        <div class="upload-cards-grid">
+          <label class="card upload-tile">
+            <input id="upload-mod-input" type="file" accept=".jar" multiple hidden />
+            <span class="badge badge-info">Mods</span>
+            <strong>Upload Mod / Custom Mod</strong>
+            <span class="muted small">Drops <code>.jar</code> files directly into <code>mods/</code></span>
+          </label>
+          <label class="card upload-tile">
+            <input id="upload-plugin-input" type="file" accept=".jar" multiple hidden />
+            <span class="badge badge-success">Plugins</span>
+            <strong>Upload Server Plugin</strong>
+            <span class="muted small">Drops <code>.jar</code> files directly into <code>plugins/</code></span>
+          </label>
+          <label class="card upload-tile">
+            <input id="upload-datapack-input" type="file" accept=".zip" multiple hidden />
+            <span class="badge badge-neutral">Datapacks</span>
+            <strong>Upload Datapack</strong>
+            <span class="muted small">Drops <code>.zip</code> into <code>&lt;world&gt;/datapacks/</code></span>
+          </label>
+          <label class="card upload-tile">
+            <input id="upload-world-input" type="file" accept=".zip,.tar.gz,.tgz" hidden />
+            <span class="badge badge-warn">World</span>
+            <strong>Upload Custom World</strong>
+            <span class="muted small">Replaces <code>&lt;world&gt;/</code> safely (auto-backup first!)</span>
+          </label>
+        </div>
+
+        <!-- Modrinth Addon Search (Zero API Key Needed) -->
+        <div class="card panel-card mt">
+          <div class="card-head-row">
+            <div>
+              <h2>Add Mods, Plugins &amp; Datapacks (Modrinth — No Key Needed)</h2>
+              <p class="muted small">Search and 1-click install directly into your server folders.</p>
+            </div>
+          </div>
+          <form id="addon-search-form" class="mp-search-grid">
+            <input id="addon-query" type="text" class="input" placeholder="Search (e.g. Lithium, EssentialsX, Terralith, Sodium…)" />
+            <select id="addon-type" class="input">
+              <option value="mod">Mods</option>
+              <option value="plugin">Plugins</option>
+              <option value="datapack">Datapacks</option>
+            </select>
+            <input id="addon-loader" type="text" class="input mono" placeholder="Loader (fabric, paper…)" />
+            <input id="addon-mcver" type="text" class="input mono" placeholder="MC version (1.21.4)" />
+            <button type="submit" class="btn btn-primary">Search</button>
+          </form>
+          <div id="addon-results" class="mp-grid mt"></div>
+        </div>
+
+        <!-- Installed Content List -->
+        <div class="card panel-card mt">
+          <div class="card-head-row">
+            <h2>Installed Content</h2>
+            <button id="btn-refresh-content" type="button" class="btn btn-sm btn-neutral">Refresh</button>
+          </div>
+          <div id="installed-content-lists" class="three-col-grid"></div>
+        </div>
+      </div>
     </section>
 
     <!-- ===== TAB: SCHEDULES ===== -->
@@ -522,8 +596,8 @@
             <input id="gh-backup-repo" class="input mono" type="text" placeholder="IMpasta218/mc-backups" />
           </div>
           <div>
-            <label class="field-label" for="gh-backup-token">GitHub Token (<code>repo</code> scope — optional if using Codespace token)</label>
-            <input id="gh-backup-token" class="input mono" type="password" placeholder="ghp_… (leave blank to keep existing)" autocomplete="off" />
+            <label class="field-label" for="gh-backup-token">GitHub Token (auto-uses Codespace's built-in <code>GITHUB_TOKEN</code> when blank)</label>
+            <input id="gh-backup-token" class="input mono" type="password" placeholder="Optional — only needed for a different repo" autocomplete="off" />
           </div>
           <div class="span-2 action-bar">
             <button type="submit" class="btn btn-primary btn-sm">Save GitHub Backup Settings</button>
