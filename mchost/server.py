@@ -22,6 +22,7 @@ from typing import Any
 from .config import ADMIN_PASSWORD_FILE, BACKUPS_DIR, BIN_DIR, PUBLIC_DIR, SERVER_DIR, TMP_DIR, ConfigStore, ensure_dirs
 from .content import (
     delete_addon,
+    install_geyser_crossplay,
     install_modrinth_addon,
     install_world_archive,
     list_installed_content,
@@ -880,6 +881,17 @@ class PanelHandler(http.server.BaseHTTPRequestHandler):
                 res = install_modrinth_addon(pid, kind, SERVER_DIR, mc_version=mc_ver, loader=loader)
                 self.ctx.mc.log(f"[CONTENT] Installed {res['kind']}: {res['filename']} ({res['destination']})", source="panel")
                 self._send_json({"installed": res, "content": list_installed_content(SERVER_DIR)})
+                return
+
+            if path == "/api/content/geyser":
+                sw = str(body.get("platform", "")).strip() or str(self.ctx.config.get("software", "paper"))
+                include_fg = bool(body.get("includeFloodgate", True))
+                res = install_geyser_crossplay(SERVER_DIR, software=sw, include_floodgate=include_fg)
+                self.ctx.mc.log(
+                    f"[GEYSER] Installed {', '.join(res['installed'])} into {res['folder']}/ (Bedrock UDP port 19132)",
+                    source="panel",
+                )
+                self._send_json({"geyser": res, "content": list_installed_content(SERVER_DIR)})
                 return
 
             if path == "/api/content/toggle":

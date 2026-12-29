@@ -535,6 +535,35 @@
           </div>
           <div id="installed-content-lists" class="three-col-grid"></div>
         </div>
+
+        <!-- Bedrock Crossplay (GeyserMC + Floodgate) -->
+        <div class="card panel-card mt">
+          <div class="card-head-row">
+            <div>
+              <h2>Bedrock Crossplay (GeyserMC + Floodgate)</h2>
+              <p class="muted small">Let Minecraft Bedrock players (mobile, console, Windows) join your Java server without needing a Java account.</p>
+            </div>
+            <span class="badge badge-info">UDP 19132</span>
+          </div>
+          <div class="geyser-row mt">
+            <div>
+              <label class="field-label" for="geyser-platform">Target Platform</label>
+              <select id="geyser-platform" class="input">
+                <option value="">Auto-detect from server software</option>
+                <option value="spigot">Paper / Purpur / Pufferfish / Spigot</option>
+                <option value="fabric">Fabric</option>
+                <option value="velocity">Velocity Proxy</option>
+                <option value="bungeecord">BungeeCord / Waterfall Proxy</option>
+              </select>
+            </div>
+            <label class="checkbox-label">
+              <input id="geyser-floodgate" type="checkbox" checked />
+              <span>Include Floodgate (join without Java account)</span>
+            </label>
+            <button id="btn-install-geyser" type="button" class="btn btn-primary">Install Geyser + Floodgate</button>
+          </div>
+          <p class="muted small" style="margin:10px 0 0">Tip: In Codespaces, Bedrock players need a <strong>UDP tunnel on port 19132</strong> in your playit.gg dashboard (in addition to TCP 25565 for Java).</p>
+        </div>
       </div>
     </section>
 
@@ -818,6 +847,27 @@
             <input id="pw-new" class="input" type="password" placeholder="At least 6 characters" />
             <button type="submit" class="btn btn-primary btn-sm mt">Update Password</button>
           </form>
+        </div>
+      </div>
+
+      <!-- Panel Theme & Accent Color -->
+      <div class="card panel-card mt">
+        <div class="card-head-row">
+          <h2>Panel Theme &amp; Accent Color</h2>
+          <button id="btn-theme-reset" type="button" class="btn btn-sm btn-neutral">Reset Default</button>
+        </div>
+        <p class="muted small">Customize the Pterodactyl panel highlight color (saved in your browser).</p>
+        <div class="theme-swatches mt">
+          <button type="button" class="swatch-btn" data-accent="#0ea5e9" title="Sky Blue" style="background:#0ea5e9"></button>
+          <button type="button" class="swatch-btn" data-accent="#10b981" title="Emerald" style="background:#10b981"></button>
+          <button type="button" class="swatch-btn" data-accent="#8b5cf6" title="Violet" style="background:#8b5cf6"></button>
+          <button type="button" class="swatch-btn" data-accent="#f59e0b" title="Amber" style="background:#f59e0b"></button>
+          <button type="button" class="swatch-btn" data-accent="#f43f5e" title="Rose" style="background:#f43f5e"></button>
+          <button type="button" class="swatch-btn" data-accent="#06b6d4" title="Cyan" style="background:#06b6d4"></button>
+          <label class="checkbox-label">
+            <span>Custom:</span>
+            <input id="theme-color-picker" type="color" value="#0ea5e9" class="color-picker" />
+          </label>
         </div>
       </div>
 
