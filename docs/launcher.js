@@ -30,6 +30,9 @@
   let elapsedTimer = null;
   let startedAt = 0;
   let activeCategory = "all";
+  let pickerMode = "software"; // software | modpack
+  let mpSearched = false;
+  let selectedModpack = { id: "", title: "", versionId: "", versionLabel: "" };
   let swCfg = loadSwCfg();
 
   function loadCfg() {
@@ -101,7 +104,15 @@
       ? includeInstallOverride
       : (swCfg.includeInstall && swCfg.eula);
     const params = new URLSearchParams();
-    if (withInstall) {
+    if (withInstall && pickerMode === "modpack" && selectedModpack.id && selectedModpack.versionId) {
+      params.set("automodpack", "1");
+      params.set("provider", "modrinth");
+      params.set("project", selectedModpack.id);
+      params.set("version", selectedModpack.versionId);
+      params.set("ram", String(swCfg.ram || 4096));
+      if (swCfg.eula) params.set("eula", "1");
+      if (swCfg.autoStart) params.set("autostart", "1");
+    } else if (withInstall) {
       params.set("autoinstall", "1");
       params.set("software", swCfg.software);
       params.set("version", chosenVersion());
@@ -118,6 +129,23 @@
   }
 
   function updatePlanPreview() {
+    const cfg = readFormCfg();
+    const previewEl = $("install-url-preview");
+    if (pickerMode === "modpack") {
+      if (selectedModpack.id) {
+        $("sw-plan-badge").textContent = `Modpack: ${selectedModpack.title} · ${swCfg.ram} MB`;
+      } else {
+        $("sw-plan-badge").textContent = `Pick a Modrinth Modpack · ${swCfg.ram} MB`;
+      }
+      if (cfg.codespace && selectedModpack.id && selectedModpack.versionId) {
+        previewEl.textContent = panelUrlFor(cfg.codespace, cfg.port, true);
+        $("btn-open-panel").href = panelUrlFor(cfg.codespace, cfg.port);
+      } else {
+        previewEl.textContent = "Search and select a Modrinth modpack above to preview its auto-install link.";
+      }
+      return;
+    }
+
     const item = SOFTWARE_CATALOG.find((x) => x.id === swCfg.software) || SOFTWARE_CATALOG[0];
     const ver = chosenVersion();
     $("sw-plan-badge").textContent = `${item.name} · ${ver} · ${swCfg.ram} MB`;
@@ -126,8 +154,6 @@
     $("launcher-buildtools-note").classList.toggle("hidden", !item.buildTools);
     $("sw-loader-field").classList.toggle("hidden", !item.hasLoader);
 
-    const cfg = readFormCfg();
-    const previewEl = $("install-url-preview");
     if (cfg.codespace) {
       previewEl.textContent = panelUrlFor(cfg.codespace, cfg.port, true);
       $("btn-open-panel").href = panelUrlFor(cfg.codespace, cfg.port);
@@ -475,6 +501,128 @@
   if (initial.token && initial.codespace) {
     refreshStatus().catch(() => {});
   }
+
+  async function searchLauncherModpacks() {
+    const box = $("lmp-results");
+    box.innerHTML = `<div class="muted small">Searching Modrinth modpacks…</div>`;
+    try {
+      const facets = [["project_type:modpack"]];
+      const loader = $("lmp-loader").value;
+      const mcver = $("lmp-mcver").value.trim();
+      if (loader) facets.push([`categories:${loader}`]);
+      if (mcver) facets.push([`versions:${mcver}`]);
+      const qs = new URLSearchParams({
+        query: $("lmp-query").value.trim(),
+        facets: JSON.stringify(facets),
+        index: "downloads",
+        limit: "12",
+      });
+      const res = await fetch(`https://api.modrinth.com/v2/search?${qs.toString()}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      mpSearched = true;
+      box.innerHTML = "";
+      const hits = data.hits || [];
+      if (!hits.length) {
+        box.innerHTML = `<div class="muted small">No modpacks matched your search.</div>`;
+        return;
+      }
+      for (const h of hits) {
+        const card = document.createElement("div");
+        card.className = `lmp-card${selectedModpack.id === h.project_id ? " selected" : ""}`;
+        const head = document.createElement("div");
+        head.className = "lmp-head";
+        if (h.icon_url) {
+          const img = document.createElement("img");
+          img.className = "lmp-icon";
+          img.src = h.icon_url;
+          img.alt = "";
+          img.loading = "lazy";
+          head.appendChild(img);
+        }
+        const meta = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "lmp-title";
+        title.textContent = h.title;
+        const sub = document.createElement("div");
+        sub.className = "lmp-sub";
+        sub.textContent = `by ${h.author || "Unknown"}`;
+        meta.append(title, sub);
+        head.appendChild(meta);
+
+        const desc = document.createElement("div");
+        desc.className = "lmp-desc";
+        desc.textContent = h.description || "";
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn btn-primary";
+        btn.style.padding = "6px 10px";
+        btn.style.fontSize = "12px";
+        btn.textContent = selectedModpack.id === h.project_id ? "Selected ✓" : "Select Modpack";
+        btn.onclick = () => pickLauncherModpack(h);
+
+        card.append(head, desc, btn);
+        box.appendChild(card);
+      }
+    } catch (err) {
+      box.innerHTML = `<div class="muted small">Could not load Modrinth modpacks: ${err.message}</div>`;
+    }
+  }
+
+  async function pickLauncherModpack(hit) {
+    $("lmp-selected-bar").classList.remove("hidden");
+    $("lmp-selected-title").textContent = hit.title;
+    const sel = $("lmp-version-select");
+    sel.innerHTML = `<option value="">Loading versions…</option>`;
+    try {
+      const res = await fetch(`https://api.modrinth.com/v2/project/${encodeURIComponent(hit.project_id)}/version`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const versions = await res.json();
+      sel.innerHTML = "";
+      for (const v of versions.slice(0, 25)) {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        const gv = (v.game_versions || []).slice(0, 2).join(",");
+        const ld = (v.loaders || []).join(",");
+        opt.textContent = `${v.version_number || v.name} (${ld}${gv ? ` · ${gv}` : ""})`;
+        sel.appendChild(opt);
+      }
+      selectedModpack = {
+        id: hit.project_id,
+        title: hit.title,
+        versionId: sel.value || "",
+        versionLabel: sel.options[sel.selectedIndex]?.textContent || "",
+      };
+      updatePlanPreview();
+      searchLauncherModpacks();
+    } catch (err) {
+      sel.innerHTML = `<option value="">Failed to load versions</option>`;
+      log(`Modpack version lookup failed: ${err.message}`);
+    }
+  }
+
+  // Wire Software vs Modpacks mode switch
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pickerMode = btn.dataset.mode;
+      document.querySelectorAll(".mode-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === pickerMode));
+      $("mode-software-panel").classList.toggle("hidden", pickerMode !== "software");
+      $("mode-modpack-panel").classList.toggle("hidden", pickerMode !== "modpack");
+      if (pickerMode === "modpack" && !mpSearched) searchLauncherModpacks();
+      updatePlanPreview();
+    });
+  });
+
+  $("launcher-mp-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    searchLauncherModpacks();
+  });
+  $("lmp-version-select").addEventListener("change", (e) => {
+    selectedModpack.versionId = e.target.value;
+    selectedModpack.versionLabel = e.target.options[e.target.selectedIndex]?.textContent || "";
+    updatePlanPreview();
+  });
 
   // Wire Software Picker events
   document.querySelectorAll("#sw-cat-pills .pill-btn").forEach((btn) => {

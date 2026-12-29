@@ -58,43 +58,76 @@
     <section class="card config-card">
       <div class="card-head">
         <div>
-          <h2>Choose Server Software &amp; Auto-Install</h2>
-          <p class="muted small">Pick what you want to run — when your Codespace opens and you sign into MCHOST, it will automatically download, install, and optionally start that server for you.</p>
+          <h2>Choose Server Software or Modpack</h2>
+          <p class="muted small">Pick a server engine or a Modrinth modpack — when your Codespace opens and you sign into MCHOST, it will automatically install and optionally start it.</p>
         </div>
-        <span id="sw-plan-badge" class="badge badge-info">Paper · 1.21.4 · 4096 MB</span>
+        <div class="head-right-stack">
+          <div class="subtab-switch" role="tablist">
+            <button type="button" class="mode-btn active" data-mode="software">Server Software</button>
+            <button type="button" class="mode-btn" data-mode="modpack">Modpacks (Modrinth)</button>
+          </div>
+          <span id="sw-plan-badge" class="badge badge-info">Paper · 1.21.4 · 4096 MB</span>
+        </div>
       </div>
 
-      <div class="filter-pills" id="sw-cat-pills">
-        <button type="button" class="pill-btn active" data-cat="all">All</button>
-        <button type="button" class="pill-btn" data-cat="plugins">Plugins</button>
-        <button type="button" class="pill-btn" data-cat="modloaders">Modloaders</button>
-        <button type="button" class="pill-btn" data-cat="proxies">Proxies</button>
-        <button type="button" class="pill-btn" data-cat="vanilla">Vanilla</button>
+      <div id="mode-software-panel">
+        <div class="filter-pills" id="sw-cat-pills">
+          <button type="button" class="pill-btn active" data-cat="all">All</button>
+          <button type="button" class="pill-btn" data-cat="plugins">Plugins</button>
+          <button type="button" class="pill-btn" data-cat="modloaders">Modloaders</button>
+          <button type="button" class="pill-btn" data-cat="proxies">Proxies</button>
+          <button type="button" class="pill-btn" data-cat="vanilla">Vanilla</button>
+        </div>
+
+        <div id="launcher-sw-grid" class="software-grid"></div>
+
+        <div id="launcher-buildtools-note" class="inline-note warn hidden">
+          <strong>BuildTools note:</strong> Spigot and CraftBukkit compile from source inside your Codespace via official <code>BuildTools.jar</code> (usually 2–4 minutes).
+        </div>
+
+        <div class="install-form-grid">
+          <div>
+            <label class="field-label" for="sw-version-select">Minecraft Version</label>
+            <select id="sw-version-select" class="input mono"></select>
+          </div>
+          <div>
+            <label class="field-label" for="sw-version-custom">Custom Version (optional)</label>
+            <input id="sw-version-custom" class="input mono" type="text" placeholder="Overrides dropdown" />
+          </div>
+          <div id="sw-loader-field" class="hidden">
+            <label class="field-label" for="sw-loader-input">Loader Version (optional)</label>
+            <input id="sw-loader-input" class="input mono" type="text" placeholder="Blank = latest stable" />
+          </div>
+          <div>
+            <label class="field-label" for="sw-ram-range">Allocated RAM (<span id="sw-ram-label">4096 MB</span>)</label>
+            <input id="sw-ram-range" class="range" type="range" min="1024" max="12288" step="512" value="4096" />
+          </div>
+        </div>
       </div>
 
-      <div id="launcher-sw-grid" class="software-grid"></div>
+      <div id="mode-modpack-panel" class="hidden">
+        <form id="launcher-mp-form" class="mp-search-grid">
+          <input id="lmp-query" class="input" type="text" placeholder="Search Modrinth modpacks (e.g. Cobblemon, Better MC, Fabulously…)" />
+          <select id="lmp-loader" class="input">
+            <option value="">Any Loader</option>
+            <option value="fabric">Fabric</option>
+            <option value="forge">Forge</option>
+            <option value="neoforge">NeoForge</option>
+            <option value="quilt">Quilt</option>
+          </select>
+          <input id="lmp-mcver" class="input mono" type="text" placeholder="MC version (1.21.1)" />
+          <button type="submit" class="btn btn-primary">Search Modpacks</button>
+        </form>
 
-      <div id="launcher-buildtools-note" class="inline-note warn hidden">
-        <strong>BuildTools note:</strong> Spigot and CraftBukkit compile from source inside your Codespace via official <code>BuildTools.jar</code> (usually 2–4 minutes).
-      </div>
+        <div id="lmp-selected-bar" class="inline-note info hidden">
+          <div>
+            <strong id="lmp-selected-title">No modpack selected</strong>
+            <div class="small muted">Choose version:</div>
+          </div>
+          <select id="lmp-version-select" class="input mono" style="max-width:280px"></select>
+        </div>
 
-      <div class="install-form-grid">
-        <div>
-          <label class="field-label" for="sw-version-select">Minecraft Version</label>
-          <select id="sw-version-select" class="input mono"></select>
-        </div>
-        <div>
-          <label class="field-label" for="sw-version-custom">Custom Version (optional)</label>
-          <input id="sw-version-custom" class="input mono" type="text" placeholder="Overrides dropdown" />
-        </div>
-        <div id="sw-loader-field" class="hidden">
-          <label class="field-label" for="sw-loader-input">Loader Version (optional)</label>
-          <input id="sw-loader-input" class="input mono" type="text" placeholder="Blank = latest stable" />
-        </div>
-        <div>
-          <label class="field-label" for="sw-ram-range">Allocated RAM (<span id="sw-ram-label">4096 MB</span>)</label>
-          <input id="sw-ram-range" class="range" type="range" min="1024" max="12288" step="512" value="4096" />
-        </div>
+        <div id="lmp-results" class="lmp-grid"></div>
       </div>
 
       <div class="install-checks">
