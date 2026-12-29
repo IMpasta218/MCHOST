@@ -41,6 +41,7 @@ ALLOWED_HOSTS = {
     "api.curseforge.com",
     "edge.forgecdn.net",
     "mediafilez.forgecdn.net",
+    "download.geysermc.org",
 }
 
 FALLBACK_VERSIONS = [

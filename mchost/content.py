@@ -332,3 +332,75 @@ def install_modrinth_addon(
         "size": size,
         "destination": str(dest.relative_to(server_dir)),
     }
+
+
+GEYSER_TARGETS: dict[str, dict[str, str]] = {
+    "spigot": {
+        "kind": "plugin",
+        "geyser": "Geyser-Spigot.jar",
+        "floodgate": "floodgate-spigot.jar",
+    },
+    "fabric": {
+        "kind": "mod",
+        "geyser": "Geyser-Fabric.jar",
+        "floodgate": "floodgate-fabric.jar",
+    },
+    "velocity": {
+        "kind": "plugin",
+        "geyser": "Geyser-Velocity.jar",
+        "floodgate": "floodgate-velocity.jar",
+    },
+    "bungeecord": {
+        "kind": "plugin",
+        "geyser": "Geyser-BungeeCord.jar",
+        "floodgate": "floodgate-bungee.jar",
+    },
+}
+
+SOFTWARE_TO_GEYSER = {
+    "paper": "spigot",
+    "purpur": "spigot",
+    "pufferfish": "spigot",
+    "spigot": "spigot",
+    "craftbukkit": "spigot",
+    "fabric": "fabric",
+    "velocity": "velocity",
+    "bungeecord": "bungeecord",
+    "waterfall": "bungeecord",
+}
+
+
+def install_geyser_crossplay(
+    server_dir: Path,
+    software: str = "paper",
+    include_floodgate: bool = True,
+) -> dict[str, Any]:
+    """Download Geyser (+ optional Floodgate) for Bedrock crossplay."""
+    sw = software.lower().strip()
+    platform = sw if sw in GEYSER_TARGETS else SOFTWARE_TO_GEYSER.get(sw, "")
+    if not platform:
+        raise ValueError(
+            f"GeyserMC does not have a direct build for '{software}'. Use Paper/Purpur/Spigot, Fabric, Velocity, or BungeeCord."
+        )
+    spec = GEYSER_TARGETS[platform]
+    folder = target_subdir(server_dir, spec["kind"])
+    folder.mkdir(parents=True, exist_ok=True)
+
+    installed: list[str] = []
+    g_name = spec["geyser"]
+    g_url = f"https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/{g_name}"
+    download_file(g_url, resolve_safe_path(folder, g_name), min_bytes=50_000, label=g_name)
+    installed.append(g_name)
+
+    if include_floodgate:
+        f_name = spec["floodgate"]
+        f_url = f"https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/{f_name}"
+        download_file(f_url, resolve_safe_path(folder, f_name), min_bytes=50_000, label=f_name)
+        installed.append(f_name)
+
+    return {
+        "platform": platform,
+        "kind": spec["kind"],
+        "installed": installed,
+        "folder": str(folder.relative_to(server_dir)),
+    }

@@ -40,6 +40,17 @@
   const $ = (id) => document.getElementById(id);
 
   // ===== Helpers =====
+  function applyAccentColor(hex, persist = true) {
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex || "")) return;
+    document.documentElement.style.setProperty("--accent", hex);
+    document.documentElement.style.setProperty("--accent-hover", hex);
+    if ($("theme-color-picker")) $("theme-color-picker").value = hex;
+    document.querySelectorAll(".swatch-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.accent.toLowerCase() === hex.toLowerCase());
+    });
+    if (persist) localStorage.setItem("mchost_accent_color", hex);
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -2054,6 +2065,36 @@
 
     $("btn-refresh-content").addEventListener("click", loadInstalledContent);
 
+    // GeyserMC Bedrock crossplay 1-click installer
+    $("btn-install-geyser").addEventListener("click", async () => {
+      const btn = $("btn-install-geyser");
+      btn.disabled = true;
+      btn.textContent = "Installing Geyser…";
+      try {
+        const res = await api("/api/content/geyser", {
+          method: "POST",
+          body: {
+            platform: $("geyser-platform").value,
+            includeFloodgate: $("geyser-floodgate").checked,
+          },
+        });
+        toast(`Installed ${res.geyser.installed.join(" + ")} into ${res.geyser.folder}/!`, "success");
+        loadInstalledContent();
+      } catch (err) {
+        toast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Install Geyser + Floodgate";
+      }
+    });
+
+    // Live theme accent picker
+    document.querySelectorAll(".swatch-btn").forEach((btn) => {
+      btn.addEventListener("click", () => applyAccentColor(btn.dataset.accent, true));
+    });
+    $("theme-color-picker").addEventListener("input", (e) => applyAccentColor(e.target.value, true));
+    $("btn-theme-reset").addEventListener("click", () => applyAccentColor("#0ea5e9", true));
+
     // Category filter pills
     document.querySelectorAll(".pill-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2587,6 +2628,8 @@
     });
   }
 
+  const savedAccent = localStorage.getItem("mchost_accent_color");
+  if (savedAccent) applyAccentColor(savedAccent, false);
   wireEvents();
   bootstrap();
 })();
