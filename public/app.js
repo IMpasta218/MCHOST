@@ -1687,14 +1687,56 @@
       renderAllLogs();
       connectSSE();
       loadVersions($("setup-software").value);
-      // Handle launcher URL directives (?autoinstall=1&... and ?autostart=1) ONLY after login succeeds
+      // Handle launcher URL directives (?autoinstall=1, ?automodpack=1, ?autostart=1) ONLY after login succeeds
       const params = new URLSearchParams(window.location.search);
       const wantsAutoInstall = params.get("autoinstall") === "1";
+      const wantsAutoModpack = params.get("automodpack") === "1";
       const wantsAutoStart = params.get("autostart") === "1";
-      if (wantsAutoInstall || wantsAutoStart) {
+      if (wantsAutoInstall || wantsAutoModpack || wantsAutoStart) {
         window.history.replaceState({}, "", window.location.pathname);
       }
-      if (wantsAutoInstall) {
+      if (wantsAutoModpack) {
+        const provider = (params.get("provider") || "modrinth").toLowerCase().trim();
+        const projectId = (params.get("project") || "").trim();
+        const versionId = (params.get("version") || "").trim();
+        const ramRaw = parseInt(params.get("ram") || "", 10);
+        const ram = Number.isFinite(ramRaw) ? Math.max(512, Math.min(32768, ramRaw)) : (state.config.memoryMb || 4096);
+        const eulaOk = params.get("eula") === "1" || Boolean(state.config.eulaAccepted);
+
+        if ((provider !== "modrinth" && provider !== "curseforge") || !/^[A-Za-z0-9_-]{1,64}$/.test(projectId) || !/^[A-Za-z0-9._-]{1,64}$/.test(versionId)) {
+          toast("Auto-modpack skipped: invalid modpack parameters in URL.", "warn");
+        } else if (state.server.state !== "offline" && state.server.state !== "crashed") {
+          toast("Auto-modpack skipped: stop the server first.", "warn");
+        } else {
+          const runAutoModpack = async () => {
+            try {
+              state.pendingAutoStartAfterInstall = wantsAutoStart;
+              const res = await api("/api/modpacks/install", {
+                method: "POST",
+                body: { provider, projectId, versionId, memoryMb: ram, eulaAccepted: true },
+              });
+              state.server = res.server;
+              renderStatus();
+              switchTab("console");
+              toast(`Auto-installing modpack (${provider})… watch console!`, "info");
+            } catch (err) {
+              state.pendingAutoStartAfterInstall = false;
+              toast(`Modpack install failed: ${err.message}`, "error");
+            }
+          };
+          if (!state.server.jarInstalled && eulaOk) {
+            await runAutoModpack();
+          } else {
+            confirmModal({
+              title: "Confirm Modpack Auto-Install",
+              message: `Install ${provider} modpack (${projectId}) with ${ram} MB RAM? This accepts the Minecraft EULA.`,
+              okLabel: wantsAutoStart ? "Install & Start" : "Install Modpack",
+              okClass: "btn-primary",
+              onConfirm: runAutoModpack,
+            });
+          }
+        }
+      } else if (wantsAutoInstall) {
         const VALID_SW = new Set([
           "paper", "purpur", "pufferfish", "folia", "spigot", "craftbukkit",
           "fabric", "quilt", "neoforge", "forge",
